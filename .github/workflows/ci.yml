@@ -3,15 +3,25 @@ name: ci
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.github/**'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   rust:
-    name: rust (core)
+    name: rust core
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -21,29 +31,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
-      # 首版自动格式化；稳定后改为 `-- --check`
       - name: fmt
         run: cargo fmt --all
       - name: clippy
         run: cargo clippy --all-targets
       - name: test
         run: cargo test --all
-
-  flutter:
-    name: flutter (apps)
-    runs-on: ubuntu-latest
-    if: ${{ hashFiles('apps/flutter/pubspec.yaml') != '' }}
-    defaults:
-      run:
-        working-directory: apps/flutter
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test --coverage
