@@ -12,7 +12,7 @@ use xunke_rubric::Dimension;
 use crate::{Evidence, HardMetrics, Segment};
 
 /// 模型返回的证据（只信 `quote`，时间戳一律重算）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EvidenceDraft {
     #[serde(default)]
     pub quote: String,
@@ -102,7 +102,8 @@ pub fn reanchor(drafts: &[EvidenceDraft], segments: &[Segment], dimension_id: &s
         }
     }
 
-    (kept, ReanchorStats { kept: kept.len(), dropped })
+    let stats = ReanchorStats { kept: kept.len(), dropped };
+    (kept, stats)
 }
 
 /// 构造单维度评分提示词。
