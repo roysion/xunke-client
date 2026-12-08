@@ -81,8 +81,9 @@ mod tests {
         assert!(args.contains(&"copy".to_string()));
         assert!(!args.contains(&"libx264".to_string()));
         assert_eq!(args.iter().filter(|a| *a == "-i").count(), 1);
-        let joined = args.join(" ");
-        assert!(joined.contains("-f flv -i "));
+        let i = args.iter().position(|a| a == "-f").expect("应含 -f");
+        assert_eq!(args[i + 1], "flv");
+        assert_eq!(args[i + 3], "-i");
     }
 
     #[test]
@@ -92,7 +93,9 @@ mod tests {
             output_path: "/tmp/lesson.part.mp4".into(),
             kind: StreamKind::Hls,
         };
-        assert_eq!(ffmpeg_args(&plan)[6], "hls");
+        let args = ffmpeg_args(&plan);
+        let i = args.iter().position(|a| a == "-f").expect("应含 -f");
+        assert_eq!(args[i + 1], "hls");
     }
 
     #[test]
