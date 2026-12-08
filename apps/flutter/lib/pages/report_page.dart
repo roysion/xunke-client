@@ -146,7 +146,6 @@ class _ReportPageState extends State<ReportPage> {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: ExpansionTile(
-        titleRowColor: Colors.transparent,
         leading: CircleAvatar(
           radius: 20,
           child: Text(score == null ? '—' : score.toStringAsFixed(0), style: const TextStyle(fontSize: 14)),

@@ -89,12 +89,13 @@ class ApiClient {
 
   /// 课堂分析：转写 → 六维评分报告。transcript 为空时用 BFF 样例。
   Future<Map<String, dynamic>> scoreLesson(Map<String, dynamic>? transcript) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/analysis/score'),
-      headers: {'Content-Type': 'application/json', ..._auth},
-      body: jsonEncode(transcript == null ? {'sample': true} : {'transcript': transcript}),
-      timeout: const Duration(minutes: 5),
-    );
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/analysis/score'),
+          headers: {'Content-Type': 'application/json', ..._auth},
+          body: jsonEncode(transcript == null ? {'sample': true} : {'transcript': transcript}),
+        )
+        .timeout(const Duration(minutes: 5));
     final body = jsonDecode(utf8.decode(res.bodyBytes));
     if (res.statusCode != 200) {
       throw ApiException((body as Map)['error']?.toString() ?? '分析失败');
