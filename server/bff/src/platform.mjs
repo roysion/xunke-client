@@ -1,0 +1,190 @@
+// 平台接口客户端：登录链路封装 + 会话与 token 管理。
+//
+// 设计要点
+// 1. 口令在 BFF 内用 RSA(公钥) 加密后再发往平台——客户端永远不碰用户密码。
+// 2. 平台 token 只存在服务端；客户端拿到的是 BFF 自己签发的 session id。
+// 3. token 只有约 30 分钟寿命，401 时自动 refresh 并重试一次。
+
+import crypto from "node:crypto";
+
+export class PlatformClient {
+  constructor({ baseUrl, guestId }) {
+    this.baseUrl = baseUrl.replace(/\/$/, "");
+    this.guestId = guestId;
+    this.token = null;
+    this.refreshToken = null;
+    this.user = null;
+    this.expiresAt = 0;
+  }
+
+  // ---------- 低层请求 ----------
+
+  async raw(path, { method = "GET", body, headers = {}, timeoutMs = 30000 } = {}) {
+    const url = `${this.baseUrl}/${path.replace(/^\//, "")}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await fetch(url, {
+        method,
+        headers: {
+          ...(this.token ? { token: this.token } : {}),
+          ...headers,
+        },
+        body,
+        signal: ctrl.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async json(path, opts = {}) {
+    const res = await this.raw(path, opts);
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(`平台返回非 JSON（${res.status}）：${text.slice(0, 120)}`);
+    }
+  }
+
+  // ---------- 登录链路 ----------
+
+  captchaUrl(captchaKey) {
+    return `${this.baseUrl}/edu-user/avaWsCaptcha?captchaKey=${captchaKey}`;
+  }
+
+  async fetchCaptcha(captchaKey) {
+    const res = await this.raw(`edu-user/avaWsCaptcha?captchaKey=${captchaKey}`);
+    if (!res.ok) throw new Error(`取验证码失败：HTTP ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  encryptPassword(pemBase64, plain) {
+    const pem = `-----BEGIN PUBLIC KEY-----\n${pemBase64.match(/.{1,64}/g).join("\n")}\n-----END PUBLIC KEY-----\n`;
+    return crypto
+      .publicEncrypt({ key: pem, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.from(plain, "utf8"))
+      .toString("base64");
+  }
+
+  /**
+   * 完整登录（三步）。
+   * 实测：同一个 captchaKey 可重复使用，验证码输错可原地重试，不必刷新图片。
+   */
+  async login({ loginNo, password, captcha, captchaKey, identity = 1 }) {
+    const form = (obj) => new URLSearchParams(obj);
+
+    // ① 取 RSA 公钥（此调用同时校验验证码）
+    const keyRes = await this.json(
+      `edu-user/my/user/itemKeyForLoginSimpleV2?loginNo=${encodeURIComponent(loginNo)}` +
+        `&guestId=${this.guestId}&captcha=${encodeURIComponent(captcha)}&captchaKey=${captchaKey}`,
+    );
+    if (!keyRes.success || !keyRes.data) {
+      throw new Error(keyRes.message || "验证码校验失败");
+    }
+
+    // ② 校验账号密码，拿 ticket 与身份列表
+    const step1 = await this.json("edu-user/my/user/loginSimpleV2", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form({
+        loginNo,
+        password: this.encryptPassword(keyRes.data, password),
+        guestId: this.guestId,
+        type: String(identity),
+        captcha,
+        captchaKey: String(captchaKey),
+      }),
+    });
+    if (!step1.success) throw new Error(step1.message || "账号或密码错误");
+
+    const { ticket, userRelationList } = step1.data || {};
+    if (!ticket || !userRelationList?.length) throw new Error("平台未返回可用身份");
+
+    // ③ 换取 token
+    const relation = userRelationList[0];
+    const step2 = await this.json("edu-user/my/user/loginSimpleV2ForTicket", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form({
+        ticket,
+        schoolId: relation.schoolId,
+        type: String(relation.type ?? identity),
+        guestId: this.guestId,
+        loginNo,
+        captcha,
+        captchaKey: String(captchaKey),
+      }),
+    });
+    if (!step2.success) throw new Error(step2.message || "换取 token 失败");
+
+    this.token = step2.data.token;
+    this.user = {
+      id: step2.data.id,
+      name: step2.data.name,
+      relations: userRelationList,
+    };
+    this.expiresAt = this._jwtExp(this.token) ?? Date.now() + 25 * 60_000;
+    return this.user;
+  }
+
+  _jwtExp(jwt) {
+    try {
+      const payload = JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString("utf8"));
+      this.refreshToken = payload.refreshToken || null;
+      return payload.exp ? payload.exp * 1000 : null;
+    } catch {
+      return null;
+    }
+  }
+
+  isExpiring(withinMs = 120_000) {
+    return this.expiresAt - Date.now() < withinMs;
+  }
+
+  // ---------- 续期 ----------
+
+  async refresh() {
+    if (!this.refreshToken) throw new Error("无 refreshToken，需重新登录");
+    const res = await this.json("edu-user/my/user/refreshToken", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken: this.refreshToken }),
+    });
+    const next = res?.data?.token || res?.data;
+    if (!res.success || typeof next !== "string") {
+      throw new Error(res.message || "刷新 token 失败");
+    }
+    this.token = next;
+    this.expiresAt = this._jwtExp(next) ?? Date.now() + 25 * 60_000;
+    return this.token;
+  }
+
+  /** 带自动续期的请求：401 / 凭证失效时刷新一次并重试。 */
+  async withAuth(path, opts = {}) {
+    let res = await this.raw(path, opts);
+    if (res.status === 401) return this._retryAfterRefresh(path, opts);
+    const clone = res.clone();
+    try {
+      const body = await clone.json();
+      if (body && body.code === "-10000") return this._retryAfterRefresh(path, opts);
+      return res;
+    } catch {
+      return res;
+    }
+  }
+
+  async _retryAfterRefresh(path, opts) {
+    await this.refresh();
+    return this.raw(path, opts);
+  }
+
+  // 业务层便捷方法（第 5 章已验证的取流链路）
+  listRooms(schoolId, pageSize = 50) {
+    return this.withAuth(`edu-live/public/recordEquipment/page?schoolId=${schoolId}&pageNum=1&pageSize=${pageSize}`);
+  }
+
+  liveStream(liveId, schoolId) {
+    return this.withAuth(`edu-live/public/live/liveStream?id=${liveId}&schoolId=${schoolId}`);
+  }
+}

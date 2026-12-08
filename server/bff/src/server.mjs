@@ -1,0 +1,215 @@
+// BFF 入口：HTTPS 终结 + 平台接口代理 + 会话 + ASR。
+//
+// 为什么需要它（见 docs/06）：
+//   平台只有 http://IP:90，iOS ATS / Android 9+ 会拦截明文；模型与 ASR 密钥不能下发到客户端。
+//
+// 运行：
+//   npm start                # HTTPS :8443（自签证书自动生成）
+//   BFF_HTTP_ONLY=1 npm start # HTTP  :8080（仅本地调试）
+
+import http from "node:http";
+import https from "node:https";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+import { PlatformClient } from "./platform.mjs";
+import { transcribePcm, stripWav, mockTranscribe, asrConfigFromEnv } from "./iflytek.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CONF = path.join(HERE, "..", "conf");
+
+const PORT_HTTPS = Number(process.env.BFF_PORT ?? 8443);
+const PORT_HTTP = Number(process.env.BFF_PORT_HTTP ?? 8080);
+const PLATFORM_BASE = process.env.PLATFORM_BASE ?? "http://183.224.148.37:90";
+const HTTP_ONLY = process.env.BFF_HTTP_ONLY === "1";
+const MAX_BODY = 64 * 1024 * 1024;
+
+const sessions = new Map(); // sid -> { client, createdAt }
+const asr = asrConfigFromEnv();
+
+function log(...args) {
+  console.log(new Date().toISOString(), ...args);
+}
+
+// ---------- 自签证书 ----------
+
+function ensureCert() {
+  const keyPath = path.join(CONF, "dev-key.pem");
+  const crtPath = path.join(CONF, "dev-cert.pem");
+  if (fs.existsSync(keyPath) && fs.existsSync(crtPath)) return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(crtPath) };
+
+  fs.mkdirSync(CONF, { recursive: true });
+  log("生成自签证书（仅开发用；生产请用正式证书）");
+  execFileSync("openssl", [
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+    "-keyout", keyPath, "-out", crtPath,
+    "-days", "825", "-subj", "/CN=xunke-bff.local",
+    "-addext", "subjectAltName=DNS:localhost,DNS:xunke-bff.local,IP:127.0.0.1",
+  ], { stdio: "ignore" });
+  return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(crtPath) };
+}
+
+// ---------- 工具 ----------
+
+function readBody(req, limit = MAX_BODY) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > limit) return reject(new Error("请求体过大"));
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function sendJson(res, code, obj) {
+  const body = Buffer.from(JSON.stringify(obj));
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Content-Length": body.length });
+  res.end(body);
+}
+
+function sidFrom(req) {
+  const auth = req.headers.authorization || "";
+  const m = /^Bearer\s+(.+)$/i.exec(auth);
+  return m ? m[1] : null;
+}
+
+// ---------- 路由 ----------
+
+async function handle(req, res) {
+  const url = new URL(req.url, "http://localhost");
+  const p = url.pathname;
+
+  if (p === "/healthz") {
+    return sendJson(res, 200, {
+      ok: true,
+      tls: !HTTP_ONLY,
+      platform: PLATFORM_BASE,
+      asr: asr.provider,
+      sessions: sessions.size,
+      seeded: sessions.has("dev-session"),
+      uptime_s: Math.round(process.uptime()),
+    });
+  }
+
+  // 取验证码（透传图片 + 返回 captchaKey，客户端决定何时刷新）
+  if (p === "/auth/captcha" && req.method === "GET") {
+    const captchaKey = url.searchParams.get("key") || String(Date.now());
+    const client = new PlatformClient({ baseUrl: PLATFORM_BASE, guestId: url.searchParams.get("guestId") || crypto.randomUUID().replace(/-/g, "") });
+    try {
+      const img = await client.fetchCaptcha(captchaKey);
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": img.length, "X-Captcha-Key": captchaKey });
+      return res.end(img);
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
+    }
+  }
+
+  if (p === "/auth/login" && req.method === "POST") {
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    const { loginNo, password, captcha, captchaKey, guestId } = body;
+    if (!loginNo || !password || !captcha || !captchaKey) {
+      return sendJson(res, 400, { error: "缺少 loginNo/password/captcha/captchaKey" });
+    }
+    const client = new PlatformClient({
+      baseUrl: PLATFORM_BASE,
+      guestId: guestId || crypto.randomUUID().replace(/-/g, ""),
+    });
+    try {
+      const user = await client.login({ loginNo, password, captcha, captchaKey });
+      const sid = crypto.randomBytes(24).toString("hex");
+      sessions.set(sid, { client, createdAt: Date.now(), guestId: client.guestId });
+      log(`登录成功 user=${user.name} sid=${sid.slice(0, 8)}…`);
+      return sendJson(res, 200, { session: sid, user: { id: user.id, name: user.name, relations: user.relations } });
+    } catch (e) {
+      return sendJson(res, 401, { error: String(e.message || e) });
+    }
+  }
+
+  if (p === "/auth/logout" && req.method === "POST") {
+    const sid = sidFrom(req);
+    if (sid) sessions.delete(sid);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // ASR：接收 16k 单声道 WAV/PCM，返回带时间戳的片段
+  if (p === "/asr/transcribe" && req.method === "POST") {
+    const buf = await readBody(req);
+    if (!buf.length) return sendJson(res, 400, { error: "音频为空" });
+    try {
+      if (asr.provider === "mock") {
+        return sendJson(res, 200, { provider: "mock", segments: mockTranscribe(), note: "未配置 IFLYTEK_* 环境变量，返回示例文本" });
+      }
+      const pcm = stripWav(buf);
+      const segments = await transcribePcm({ pcm, appId: asr.appId, apiKey: asr.apiKey, apiSecret: asr.apiSecret });
+      return sendJson(res, 200, { provider: "iflytek", segments });
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
+    }
+  }
+
+  // 平台接口代理：/api/edu-live/... → PLATFORM_BASE/edu-live/...
+  if (p.startsWith("/api/")) {
+    const sid = sidFrom(req);
+    const session = sid ? sessions.get(sid) : null;
+    if (!session) return sendJson(res, 401, { error: "会话无效或已过期" });
+    const target = p.slice("/api/".length) + (url.search || "");
+    const method = req.method || "GET";
+    const body = method === "GET" || method === "HEAD" ? undefined : await readBody(req);
+    const headers = {};
+    const ct = req.headers["content-type"];
+    if (ct) headers["Content-Type"] = ct;
+
+    try {
+      const upstream = await session.client.withAuth(target, { method, body, headers });
+      const ab = Buffer.from(await upstream.arrayBuffer());
+      res.writeHead(upstream.status, {
+        "Content-Type": upstream.headers.get("content-type") || "application/octet-stream",
+        "Content-Length": ab.length,
+      });
+      return res.end(ab);
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
+    }
+  }
+
+  sendJson(res, 404, { error: "not found" });
+}
+
+// ---------- 启动 ----------
+
+async function main() {
+  // 开发便利：允许用已有 token 预置会话（仅当显式设置 BFF_SEED_TOKEN）
+  if (process.env.BFF_SEED_TOKEN) {
+    const client = new PlatformClient({ baseUrl: PLATFORM_BASE, guestId: "dev-seed" });
+    client.token = process.env.BFF_SEED_TOKEN;
+    client._jwtExp(client.token);
+    sessions.set("dev-session", { client, createdAt: Date.now(), guestId: "dev-seed" });
+    log("已预置 dev-session（BFF_SEED_TOKEN）");
+  }
+
+  const handler = (req, res) => {
+    handle(req, res).catch((e) => {
+      log("未处理异常:", e.message);
+      if (!res.headersSent) sendJson(res, 500, { error: String(e.message || e) });
+    });
+  };
+
+  if (!HTTP_ONLY) {
+    const { key, cert } = ensureCert();
+    https.createServer({ key, cert }, handler).listen(PORT_HTTPS, () => {
+      log(`HTTPS 已启动  https://0.0.0.0:${PORT_HTTPS}  → 平台 ${PLATFORM_BASE}  ASR=${asr.provider}`);
+    });
+  }
+  http.createServer(handler).listen(PORT_HTTP, () => {
+    log(`HTTP  已启动  http://0.0.0.0:${PORT_HTTP}`);
+  });
+}
+
+main();

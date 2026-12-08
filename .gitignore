@@ -19,3 +19,11 @@ dist/
 node_modules/
 .dart_tool/
 *.part.mp4
+
+# BFF 自签证书（本地生成，不入库）
+server/bff/conf/dev-*.pem
+
+# Flutter 产物
+apps/flutter/.dart_tool/
+apps/flutter/build/
+apps/flutter/.flutter-plugins*

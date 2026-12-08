@@ -1,0 +1,114 @@
+# BFF 与客户端骨架
+
+> 对应代码：`server/bff/`（Node 20+，零依赖）、`apps/flutter/`（Flutter 3.50.2 / Dart 3.14.2）
+
+## 1. 为什么客户端必须先连 BFF
+
+| 问题 | 客户端直连平台 | 经 BFF |
+|---|---|---|
+| 平台只有 `http://IP:90` | iOS ATS / Android 9+ 直接拦截 | BFF 终结 HTTPS |
+| token 30 分钟过期 | 每端各自实现续期 | 服务端统一续期 |
+| 密码需 RSA 加密 | 密码进客户端，可被提取 | 密码只到 BFF |
+| ASR / 模型密钥 | 存在用户设备 | 留在服务端 |
+| 平台接口变更 | 四端发版 | 服务端一处适配 |
+
+## 2. BFF 能力
+
+```
+GET  /healthz              健康检查（含 asr provider、会话数）
+GET  /auth/captcha?key=    透传验证码图片，回 X-Captcha-Key
+POST /auth/login           三步登录，签发 BFF 自己的 session
+POST /auth/logout          注销
+ALL  /api/<平台路径>        代理（自动注入 token、401 自动 refresh 重试一次）
+POST /asr/transcribe       16k 单声道 WAV → 带时间戳片段
+```
+
+- 平台 token 只在服务端内存中，客户端拿到的是 `sid`（`Authorization: Bearer <sid>`）。
+- token 401 / `code=-10000` 时自动 `refreshToken` 并重试一次；失败才要求重新登录。
+- 自签证书首次启动自动生成（`conf/dev-*.pem`，已 gitignore）。
+
+### 运行
+
+```bash
+cd server/bff
+npm start                 # HTTPS :8443（自签证书）
+BFF_HTTP_ONLY=1 npm start # HTTP  :8080，仅本地调试
+npm test                  # 冒烟测试（9 项）
+```
+
+### 环境变量
+
+| 变量 | 说明 |
+|---|---|
+| `PLATFORM_BASE` | 平台地址，默认 `http://183.224.148.37:90` |
+| `BFF_PORT` / `BFF_PORT_HTTP` | 监听端口 |
+| `BFF_SEED_TOKEN` | **仅开发**：用已有 token 预置会话 |
+| `IFLYTEK_APPID` / `IFLYTEK_APIKEY` / `IFLYTEK_APISECRET` | 讯飞密钥；缺省时 ASR 降级为 mock |
+
+## 3. 讯飞 ASR 接入
+
+采用**语音听写（IAT）WebSocket 流式接口**：
+
+```
+签名串 = "host: iat-api.xfyun.cn\ndate: <RFC1123>\nGET /v2/iat HTTP/1.1"
+sig    = base64(HMAC-SHA256(apiSecret, 签名串))
+auth   = 'api_key="<key>", algorithm="hmac-sha256", headers="host date request-line", signature="<sig>"'
+```
+
+- 音频要求：16kHz / 16bit / 单声道 PCM（WAV 自动去头）。
+- 每 40ms 一帧（12800 字节）推送，`dwa: wpgs` 开启动态修正。
+- 无密钥时返回 `mock` 片段，保证端到端可联调。
+
+**待验证**：签名与帧协议需用真实 `IFLYTEK_*` 密钥跑一次；当前仅验证了无密钥降级路径与 WAV 解析。
+
+## 4. Flutter 四端骨架
+
+```
+apps/flutter/lib/
+├── main.dart            应用入口 + 主题
+├── app_state.dart       BFF 地址（--dart-define=BFF_BASE）+ 全局客户端
+├── api_client.dart      验证码 / 登录 / 教室列表 / 取流
+└── pages/
+    ├── login_page.dart  账号密码 + 原生验证码弹层
+    ├── rooms_page.dart  教室网格（按学校切换、刷新、直播状态角标）
+    └── room_page.dart   取流 + 播放占位 + 录制占位 + AI 报告入口
+```
+
+已生成四端工程目录：`android/`、`ios/`、`linux/`、`windows/`。
+
+### 构建
+
+```bash
+cd apps/flutter
+flutter pub get
+flutter analyze --no-fatal-infos
+flutter test
+flutter build windows        # Windows
+flutter build apk --release  # Android
+flutter build ipa            # iOS（需 macOS）
+flutter build linux --target-platform linux-arm64   # 麒麟 arm64
+```
+
+> 麒麟 arm64：Flutter Linux desktop（GTK3）需在 arm64 机器或交叉环境中构建；
+> 依赖 `libgtk-3-0`、`libmpv2`（media_kit）。
+
+### 已验证
+
+| 项 | 结果 |
+|---|---|
+| `flutter analyze` | 仅 4 条 info（`material.dart` 在 3.50 起标记弃用，指向 `material_ui`），无 error |
+| `flutter test` | 1 个 widget 测试通过 |
+| `flutter pub get` | 4 个包解析成功（走 `pub.flutter-io.cn` 镜像） |
+| 四端目录 | windows/android/ios/linux 均已生成 |
+
+### 未验证
+
+- `flutter build linux`：本机缺 GTK/clang/ninja 工具链，未编译。
+- 真机运行、播放器（media_kit）与录制（ffmpeg）尚未接入。
+
+## 5. 下一步
+
+1. 接入 `media_kit` 播放 HLS（含 AES-128）。
+2. 录制：复用播放连接 + ffmpeg `-c copy`，落地 `xunke-recorder`。
+3. 把 `prototype/score_rubric.py` 的评分协议移植到 `core/crates/analysis`。
+4. 用真实讯飞密钥打通 ASR，拿真实课堂音频测字错率。

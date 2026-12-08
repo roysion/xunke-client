@@ -21,7 +21,8 @@
 | [范围定稿](docs/04-范围定稿.md) | PRD：做什么、不做什么、里程碑、验收 |
 | [量表规范](docs/05-量表规范.md) | 量表 JSON 结构、六维证据映射、评分协议 |
 | [量表样例](docs/rubric/liuwei-v1.json) | 《"六维"品质课堂教学评价量表》结构化结果 |
-| [M0 PoC 结果](docs/07-PoC结果.md) | 实测：登录全通、HLS 拉流录制成功、巡课接口 401 待授权 |
+| [M0 PoC 结果](docs/07-PoC结果.md) | 实测：登录全通、HLS 拉流录制成功、取流链路确认 |
+| [BFF 与客户端骨架](docs/08-BFF与客户端骨架.md) | BFF 接口、讯飞 ASR 接入、Flutter 四端骨架 |
 
 ## 架构
 
@@ -50,9 +51,12 @@ docs              设计与分析文档
 # Rust 核心
 cd core && cargo test --all
 
-# Flutter 客户端（需先装 Flutter SDK）
-tools/scripts/bootstrap_flutter.sh
-cd apps/flutter && flutter pub get && flutter run -d windows
+# BFF（HTTPS 终结 + 平台代理 + ASR）
+cd server/bff && npm start && npm test
+
+# Flutter 客户端（四端工程已生成）
+cd apps/flutter && flutter pub get && flutter test
+flutter run -d windows --dart-define=BFF_BASE=https://127.0.0.1:8443
 ```
 
 ## 安全约定

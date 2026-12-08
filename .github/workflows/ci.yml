@@ -37,3 +37,35 @@ jobs:
         run: cargo clippy --all-targets
       - name: test
         run: cargo test --all
+
+  bff:
+    name: bff (node)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/bff
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: smoke
+        env:
+          BFF_SMOKE_OFFLINE: '1'
+        run: node test/smoke.mjs
+
+  flutter:
+    name: flutter (apps)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test

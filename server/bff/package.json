@@ -1,0 +1,13 @@
+{
+  "name": "xunke-bff",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "在线巡课客户端 BFF：HTTPS 终结、平台接口代理、登录封装、ASR 接入",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "start:http": "BFF_HTTP_ONLY=1 node src/server.mjs",
+    "test": "node test/smoke.mjs"
+  }
+}

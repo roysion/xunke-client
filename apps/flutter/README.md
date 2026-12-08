@@ -1,25 +1,17 @@
-# Flutter 客户端（四端共用）
+# xunke_client
 
-当前仅占位：Flutter SDK 就绪后执行脚手架脚本生成工程。
+在线巡课客户端
 
-```bash
-tools/scripts/bootstrap_flutter.sh
-```
+## Getting Started
 
-## 选型要点
+This project is a starting point for a Flutter application.
 
-| 关注点 | 方案 |
-|---|---|
-| 播放 | `media_kit`（libmpv）——同一内核支持 FLV/HLS/RTMP |
-| 录制 | 复用播放连接 + ffmpeg `-c copy`（见 `core/crates/recorder`） |
-| 核心逻辑 | Rust（`xunke-*` crates）经 `flutter_rust_bridge` 暴露 |
-| 麒麟 | Linux desktop（GTK3），**目标架构 arm64** |
+A few resources to get you started if this is your first Flutter project:
 
-## 平台矩阵
+- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
+- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
+- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
 
-| 端 | 构建 | 备注 |
-|---|---|---|
-| Windows | `flutter build windows` | MSIX 签名 |
-| Android | `flutter build apk --release` | 需 `network_security_config` 允许内网 HTTP |
-| iOS | `flutter build ipa` | 需 HTTPS 或 ATS 例外说明 |
-| 麒麟 arm64 | `flutter build linux --target-platform linux-arm64` | 需在 arm64 机器上构建或交叉编译 |
+For help getting started with Flutter development, view the
+[online documentation](https://docs.flutter.dev/), which offers tutorials,
+samples, guidance on mobile development, and a full API reference.
