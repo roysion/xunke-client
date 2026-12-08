@@ -106,7 +106,31 @@ flutter build linux --target-platform linux-arm64   # 麒麟 arm64
 - `flutter build linux`：本机缺 GTK/clang/ninja 工具链，未编译。
 - 真机运行、播放器（media_kit）与录制（ffmpeg）尚未接入。
 
-## 5. 下一步
+## 5. BFF 端到端实测（2026-12-09 01:10）
+
+用真实账号走完 BFF 全链路：
+
+```
+GET  /auth/captcha               → 108×40 JPEG，回 X-Captcha-Key
+POST /auth/login {captcha}       → {"session":"8da4eeff…","user":{…向怀贵…}}
+GET  /api/edu-live/public/recordEquipment/page?schoolId=…  → 3 间教室
+GET  /api/edu-user/my/user/item  → 用户资料
+```
+
+教室数据（经 BFF 代理返回）：
+
+```
+西畴县兴街镇第二小学实验室201（二年级1班）
+西畴县兴街镇第二小学实验室202（二年级2班）hdmi口坏
+西畴县兴街镇第二小学教学楼104（四年级4班）
+```
+
+**新发现：验证码在同一 key 上可反复试错，但登录成功后即失效。**
+（同一 key 连续 4 次错误仍可重试；成功后再次使用返回「验证码错误」）
+
+→ 客户端设计：输错原地重试；登录成功后必须刷新验证码，不能复用。
+
+## 6. 下一步
 
 1. 接入 `media_kit` 播放 HLS（含 AES-128）。
 2. 录制：复用播放连接 + ffmpeg `-c copy`，落地 `xunke-recorder`。
