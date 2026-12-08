@@ -1,0 +1,13 @@
+[package]
+name = "xunke-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+xunke-rubric = { path = "../rubric" }
+xunke-analysis = { path = "../analysis" }

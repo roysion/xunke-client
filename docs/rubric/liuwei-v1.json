@@ -1,0 +1,222 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "liuwei-quality-v1",
+  "name": "\"六维\"品质课堂教学评价量表（试行）",
+  "version": "1.0.0",
+  "locale": "zh-CN",
+  "source": {
+    "kind": "xlsx",
+    "file": "source-六维品质课堂教学评价量表.xlsx",
+    "sheet": "六维品质课堂教学评价量表",
+    "range": "A1:F12"
+  },
+  "scoring": {
+    "method": "weighted_sum",
+    "dimensionScale": { "min": 0, "max": 100, "step": 1 },
+    "totalScale": { "min": 0, "max": 100 },
+    "allowHalf": false,
+    "levels": [
+      { "code": "A", "label": "优秀", "min": 90, "max": 100 },
+      { "code": "B", "label": "良好", "min": 80, "max": 89 },
+      { "code": "C", "label": "合格", "min": 60, "max": 79 },
+      { "code": "D", "label": "待改进", "min": 0, "max": 59 }
+    ],
+    "anchorNote": "维度分 0-100 由评价者/AI 依二级指标描述给定，再按权重加权得出总分；若某维度无有效证据，须标记 insufficient_evidence 而非默认给分。"
+  },
+  "dimensions": [
+    {
+      "id": "d1",
+      "order": 1,
+      "code": "learning_goal",
+      "name": "学习目标",
+      "weight": 15,
+      "positioning": "学习目标契合化，落实育人的“目标导向”",
+      "descriptors": [
+        "目标的确定，基于课程标准，服务课程育人总体目标；",
+        "符合学生的现有经验、认知能力和发展水平等；",
+        "作为课堂教学的灵魂，贯穿课前、课中、课后的全程，是其他“五维”的锚点。"
+      ],
+      "observationPoints": [
+        "目标设计的准确度",
+        "目标维度与其他“五维”的契合度",
+        "教学任务完成后的目标达成度"
+      ],
+      "evidence": {
+        "primary": ["transcript", "lesson_plan"],
+        "supporting": ["board_ocr", "slide_ocr"],
+        "autoIndicators": ["goal_statement_present", "goal_recap_in_closing", "goal_task_alignment"],
+        "note": "目标本身通常不在课堂音视频里，需要教师上传教学设计或在导入/结课环节中显性化；无教学设计时应降低置信度。"
+      },
+      "prompts": {
+        "focus": "判断课堂是否明确呈现学习目标、目标是否贯穿始终、任务是否服务于目标。",
+        "commonMistakes": "把“知识点罗列”当成目标；目标只在课件首页出现、课堂全程未回扣。"
+      }
+    },
+    {
+      "id": "d2",
+      "order": 2,
+      "code": "learning_content",
+      "name": "学习内容",
+      "weight": 30,
+      "positioning": "学习内容结构化，达成知识的“意义建构”",
+      "descriptors": [
+        "基于学科大概念，采用大单元、大任务教学，从碎片化的知识点教学到结构化的“知识树”建构；",
+        "帮助学生将课堂教学中的新知与已有知识结构有机关联，实现吸收、理解和内化；",
+        "创设真实情境，并贯穿课堂始终，加强学习内容与学生经验、社会生活的联系，从掌握知识到利用知识解决现实问题。"
+      ],
+      "observationPoints": [
+        "教师的教材处理",
+        "情境创设",
+        "资源整合",
+        "课堂容量",
+        "认知难度",
+        "问题解决"
+      ],
+      "evidence": {
+        "primary": ["transcript", "board_ocr", "slide_ocr"],
+        "supporting": ["lesson_plan", "timeline_metrics"],
+        "autoIndicators": ["concept_network_density", "contextual_scenario_refs", "knowledge_link_markers", "content_coverage_vs_syllabus"],
+        "note": "“结构化”可部分量化：概念提及的网络密度、前后呼应标记（“我们刚才学过…”“这和上节课的…有关”）。"
+      },
+      "prompts": {
+        "focus": "判断知识点是碎片罗列还是结构化建构；是否创设并贯穿真实情境；内容难度与容量是否适切。",
+        "commonMistakes": "把“讲完了”当“讲结构了”；情境只在导入出现，随后消失。"
+      }
+    },
+    {
+      "id": "d3",
+      "order": 3,
+      "code": "teaching_strategy",
+      "name": "教学策略",
+      "weight": 20,
+      "positioning": "教学策略具象化，促进学生的“自主参与”",
+      "descriptors": [
+        "通过设疑激趣、任务驱动、实践探究、创新创意等教学策略，突出学科实践，帮助学生简单地经历发现知识、建构知识的关键环节；",
+        "吸引学生注意力，激发学生学习兴趣，唤醒学生的好奇心，在课堂中形成并保持积极主动的心态；",
+        "确保学生有内驱力，在学习活动中实现行为参与、认知参与和情感参与。"
+      ],
+      "observationPoints": [
+        "教学进度",
+        "学生在课堂中的学习状态和心理状态等"
+      ],
+      "evidence": {
+        "primary": ["timeline_metrics", "transcript"],
+        "supporting": ["screen_share", "audio_energy"],
+        "autoIndicators": [
+          "activity_switch_frequency",
+          "student_talk_ratio",
+          "teacher_talk_ratio",
+          "task_driven_markers",
+          "silence_for_thinking"
+        ],
+        "note": "这是全量表中最可量化的一维：时间分配、活动切换、发言占比均为硬指标，LLM 只负责判断“策略类型”与“内驱力线索”。"
+      },
+      "prompts": {
+        "focus": "判断教学策略是否具体、是否真正驱动学生参与（行为/认知/情感三层）。",
+        "commonMistakes": "把“教师提问-学生齐答”当成互动；活动多但无认知挑战。"
+      }
+    },
+    {
+      "id": "d4",
+      "order": 4,
+      "code": "thinking_quality",
+      "name": "思维品质",
+      "weight": 20,
+      "positioning": "思维发展品质化，促使学生的“思维进阶”",
+      "descriptors": [
+        "要善于设问、理答、追问，突出课堂的动态性，引导学生思维的生成；",
+        "课堂适度留白，给学生创设思考的空间、留足思考的时间；",
+        "善于运用思维可视化工具开展有学科特征的思维训练，培养学生的分析、评价、创造等高阶思维。"
+      ],
+      "observationPoints": [
+        "课堂问答",
+        "课堂结构",
+        "评价量规等"
+      ],
+      "evidence": {
+        "primary": ["transcript", "timeline_metrics"],
+        "supporting": ["board_ocr", "slide_ocr"],
+        "autoIndicators": [
+          "wait_time_distribution",
+          "question_bloom_distribution",
+          "follow_up_chain_depth",
+          "higher_order_question_ratio",
+          "thinking_tool_usage"
+        ],
+        "note": "候答时间（wait time）由 ASR 时间戳精确计算，是这一维最硬的证据；布鲁姆层级分类需 LLM 且应抽检。"
+      },
+      "prompts": {
+        "focus": "判断提问的认知层次、候答时间是否充足、追问是否形成链条、是否使用思维可视化工具。",
+        "commonMistakes": "提问后立即自答或点名；高阶问题占比极低；“是不是”“对不对”式伪问题。"
+      }
+    },
+    {
+      "id": "d5",
+      "order": 5,
+      "code": "digital_literacy",
+      "name": "数字素养",
+      "weight": 5,
+      "positioning": "教学手段智能化，做到课堂的“减负增效”",
+      "descriptors": [
+        "合理运用智慧教育工具，帮助学生分担部分简单重复的低阶认知及信息处理负荷，便捷了解掌握相关知识，实现差异化学习；",
+        "优化课堂交互渠道，实现沟通的及时性、多样性、立体化；",
+        "伴随式采集学生学习数据，支持教师迅速准确调整教学过程。"
+      ],
+      "observationPoints": ["智慧教育手段的运用效度"],
+      "evidence": {
+        "primary": ["screen_share", "slide_ocr"],
+        "supporting": ["transcript"],
+        "autoIndicators": ["screen_share_ratio", "slide_change_frequency", "digital_tool_markers"],
+        "note": "权重仅 5%，且证据主要来自画面，自动判定置信度最低；建议以人工观察为主、AI 仅提示。"
+      },
+      "prompts": {
+        "focus": "判断技术手段是否服务于教学（而非炫技），是否真正减负增效。",
+        "commonMistakes": "技术使用与教学目标无关；整节课只把屏幕当黑板。"
+      }
+    },
+    {
+      "id": "d6",
+      "order": 6,
+      "code": "classroom_culture",
+      "name": "课堂文化",
+      "weight": 10,
+      "positioning": "课堂文化生命化，实现环境的“以文化人”",
+      "descriptors": [
+        "创造期望、鼓励、认同、肯定的积极氛围；",
+        "鼓励尝试与表达，让学生体验成功的喜悦，允许试错，满足学生受尊重和自我实现的需要；",
+        "营造情感丰沛、健康向上的课堂生态，倡导民主、和谐的师生关系、生生关系。"
+      ],
+      "observationPoints": ["学习氛围", "课堂交互等"],
+      "evidence": {
+        "primary": ["transcript", "audio_energy"],
+        "supporting": ["timeline_metrics"],
+        "autoIndicators": [
+          "praise_vs_criticism_ratio",
+          "student_participation_spread",
+          "error_tolerance_markers",
+          "laugh_applause_events"
+        ],
+        "note": "反馈语（鼓励/否定）可关键词+LLM 判定；学生发言分布（是否总是同一批人）可由说话人分离估算。"
+      },
+      "prompts": {
+        "focus": "判断课堂心理安全感、师生与生生关系的民主程度、试错容忍度。",
+        "commonMistakes": "把“热闹”当“氛围好”；教师高频否定性评价。"
+      }
+    }
+  ],
+  "openEnded": [
+    {
+      "id": "q1",
+      "label": "您对课堂的评价或建议",
+      "type": "long_text",
+      "required": false,
+      "maxLength": 2000
+    }
+  ],
+  "meta": {
+    "dateField": "日期：",
+    "schoolClassField": "学校班级（教室）：",
+    "teacherField": "授课教师：",
+    "totalWeight": 100
+  }
+}

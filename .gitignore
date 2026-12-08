@@ -1,0 +1,21 @@
+# 本地工具与凭据（gh 二进制、设备码、token）
+.tools/
+
+# 逆向抓包与原始产物（体积大 / 敏感）
+evidence/raw/
+*.apk
+*.zip
+
+# 本地密钥与配置
+.env
+*.keystore
+*.jks
+secrets/
+
+# 构建产物
+target/
+build/
+dist/
+node_modules/
+.dart_tool/
+*.part.mp4
