@@ -190,8 +190,10 @@ impl Rubric {
         let mut weights = 0i32;
         for s in scores {
             let d = self.dimensions.iter().find(|d| d.id == s.dimension_id)?;
-            weights += d.weight;
+            // 只有真正给了分的维度才进分子与分母；全为 None 时必须返回 None，
+            // 否则会得出"0 分 / 待改进"这种完全错误的结论。
             if let Some(v) = s.score {
+                weights += d.weight;
                 acc += v * d.weight as f64;
             }
         }
@@ -282,6 +284,23 @@ mod tests {
         }];
         assert!((r.total(&scores).unwrap() - 80.0).abs() < 1e-9);
         assert_eq!(r.coverage(&scores), 30);
+    }
+
+    #[test]
+    fn all_dimensions_none_yields_no_total() {
+        let r = sample();
+        let scores: Vec<DimensionScore> = r
+            .dimensions
+            .iter()
+            .map(|d| DimensionScore {
+                dimension_id: d.id.clone(),
+                score: None,
+                evidence_refs: vec![],
+                rationale: "证据不足".into(),
+            })
+            .collect();
+        assert!(r.total(&scores).is_none(), "全维度无证据时不能给出 0 分");
+        assert_eq!(r.coverage(&scores), 0);
     }
 
     #[test]

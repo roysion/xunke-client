@@ -13,6 +13,9 @@ import crypto from "node:crypto";
 const HOST = "iat-api.xfyun.cn";
 const PATH = "/v2/iat";
 
+// 录音文件转写大模型（非实时，带精确时间戳）
+const FILE_HOST = "https://office-api-ist-dx.iflyaisol.com";
+
 export function buildSignedUrl({ apiKey, apiSecret, date }) {
   const origin = `host: ${HOST}\ndate: ${date}\nGET ${PATH} HTTP/1.1`;
   const sig = crypto.createHmac("sha256", apiSecret).update(origin).digest("base64");
@@ -184,11 +187,138 @@ export function mockTranscribe(durationMs = 2400000) {
   }));
 }
 
+// ---------- 录音文件转写大模型 ----------
+
+function dateTime0800() {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}+0800`;
+}
+
+function random16() {
+  const alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  let s = "";
+  for (let i = 0; i < 16; i++) s += alnum[Math.floor(Math.random() * alnum.length)];
+  return s;
+}
+
+/**
+ * 签名：参数按键名排序 → key=urlencode(value) 用 & 连接 → HMAC-SHA1(secret) → base64。
+ * 注意：签名只放请求头，**不要**拼进 query（实测放 query 会 signature is error）。
+ */
+export function signFileParams(params, apiSecret) {
+  const base = Object.keys(params)
+    .filter((k) => k !== "signature")
+    .sort()
+    .filter((k) => params[k] !== undefined && params[k] !== null && params[k] !== "")
+    .map((k) => `${k}=${encodeURIComponent(params[k])}`)
+    .join("&");
+  return crypto.createHmac("sha1", apiSecret).update(base).digest("base64");
+}
+
+/** 从 WAV 头推算时长（毫秒），拿不到返回 null。 */
+export function wavDurationMs(buf) {
+  if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF") return null;
+  const byteRate = buf.readUInt32LE(28);
+  if (!byteRate) return null;
+  let off = 12;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString("ascii", off, off + 4);
+    const size = buf.readUInt32LE(off + 4);
+    if (id === "data") return Math.round((Math.min(size, buf.length - off - 8) / byteRate) * 1000);
+    off += 8 + size + (size % 2);
+  }
+  return null;
+}
+
+function qs(params) {
+  return Object.entries(params)
+    .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+    .join("&");
+}
+
+/**
+ * 长音频转写（≤5 小时 / ≤500MB）。
+ * 返回 [{start_ms, end_ms, text}]，时间戳来自讯飞原生 st.bg/st.ed（毫秒）。
+ */
+export async function transcribeFile({
+  buffer,
+  fileName = "lesson.wav",
+  appId,
+  apiKey,
+  apiSecret,
+  language = "autodialect",
+  pd = "edu",
+  durationMs,
+  timeoutMs = 600000,
+  pollMs = 3000,
+}) {
+  const params = {
+    appId,
+    accessKeyId: apiKey,
+    dateTime: dateTime0800(),
+    signatureRandom: random16(),
+    fileSize: String(buffer.length),
+    fileName,
+    language,
+  };
+  if (pd) params.pd = pd;
+  const dur = durationMs ?? wavDurationMs(buffer);
+  if (dur) params.duration = String(Math.round(dur));
+  else params.durationCheckDisable = "true";
+
+  const up = await fetch(`${FILE_HOST}/v2/upload?${qs(params)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream", signature: signFileParams(params, apiSecret) },
+    body: buffer,
+  });
+  const uj = await up.json();
+  if (uj.code !== "000000") throw new Error(`转写上传失败 ${uj.code}: ${uj.descInfo}`);
+  const orderId = uj.content.orderId;
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, pollMs));
+    const gp = { accessKeyId: apiKey, dateTime: dateTime0800(), signatureRandom: params.signatureRandom, orderId, resultType: "transfer" };
+    const r = await fetch(`${FILE_HOST}/v2/getResult?${qs(gp)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", signature: signFileParams(gp, apiSecret) },
+      body: "{}",
+    });
+    const j = await r.json();
+    if (j.code !== "000000") throw new Error(`查询失败 ${j.code}: ${j.descInfo}`);
+    const status = j.content?.orderInfo?.status;
+    if (status === 4) return parseFileResult(j.content.orderResult);
+    if (status === -1) throw new Error(`转写失败: ${JSON.stringify(j.content?.orderInfo || {})}`);
+  }
+  throw new Error("转写超时");
+}
+
+/** 解析 orderResult：lattice[].json_1best.st.{bg,ed,rt[].ws[].cw[].w} */
+export function parseFileResult(orderResult) {
+  const outer = typeof orderResult === "string" ? JSON.parse(orderResult) : orderResult;
+  const segments = [];
+  for (const item of outer.lattice || []) {
+    const inner = typeof item.json_1best === "string" ? JSON.parse(item.json_1best) : item.json_1best;
+    const st = inner?.st;
+    if (!st) continue;
+    const text = (st.rt || [])
+      .map((rt) => (rt.ws || []).map((w) => (w.cw || []).map((c) => c.w).join("")).join(""))
+      .join("");
+    const start = Number(st.bg);
+    const end = Number(st.ed);
+    if (text.trim() && Number.isFinite(start) && Number.isFinite(end)) {
+      segments.push({ start_ms: start, end_ms: end, text: text.trim() });
+    }
+  }
+  return segments;
+}
+
 export function asrConfigFromEnv() {
   const appId = process.env.IFLYTEK_APPID;
   const apiKey = process.env.IFLYTEK_APIKEY;
   const apiSecret = process.env.IFLYTEK_APISECRET;
   return appId && apiKey && apiSecret
-    ? { provider: "iflytek", appId, apiKey, apiSecret }
+    ? { provider: "xfyun-file", appId, apiKey, apiSecret }
     : { provider: "mock" };
 }

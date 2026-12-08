@@ -16,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { PlatformClient } from "./platform.mjs";
-import { transcribePcm, stripWav, mockTranscribe, asrConfigFromEnv } from "./iflytek.mjs";
+import { transcribeFile, mockTranscribe, asrConfigFromEnv } from "./iflytek.mjs";
 import { scoreLesson, engineAvailable } from "./analysis.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -147,9 +147,16 @@ async function handle(req, res) {
       if (asr.provider === "mock") {
         return sendJson(res, 200, { provider: "mock", segments: mockTranscribe(), note: "未配置 IFLYTEK_* 环境变量，返回示例文本" });
       }
-      const pcm = stripWav(buf);
-      const segments = await transcribePcm({ pcm, appId: asr.appId, apiKey: asr.apiKey, apiSecret: asr.apiSecret });
-      return sendJson(res, 200, { provider: "iflytek", segments });
+      const fileName = url.searchParams.get("fileName") || "lesson.wav";
+      const segments = await transcribeFile({
+        buffer: buf,
+        fileName,
+        appId: asr.appId,
+        apiKey: asr.apiKey,
+        apiSecret: asr.apiSecret,
+      });
+      log(`转写完成 ${segments.length} 句`);
+      return sendJson(res, 200, { provider: "xfyun-file", segments });
     } catch (e) {
       return sendJson(res, 502, { error: String(e.message || e) });
     }
