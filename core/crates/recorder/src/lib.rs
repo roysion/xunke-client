@@ -83,7 +83,8 @@ mod tests {
         assert_eq!(args.iter().filter(|a| *a == "-i").count(), 1);
         let i = args.iter().position(|a| a == "-f").expect("应含 -f");
         assert_eq!(args[i + 1], "flv");
-        assert_eq!(args[i + 3], "-i");
+        assert_eq!(args[i + 2], "-i");
+        assert_eq!(args[i + 3], plan.input_url);
     }
 
     #[test]
