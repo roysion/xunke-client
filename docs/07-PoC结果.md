@@ -96,23 +96,55 @@ ffmpeg -i out.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le audio16k.wav
 
 30 秒 → 939 KB，符合云端 ASR 与 Whisper 的输入规格。
 
-## 5. 阻塞项：区域巡课接口 401
+## 5. 巡课接口：结论更正（重要）
 
-以下接口对该账号统一返回 `{"code":"401","message":"当前账号权限不足"}`：
+### 5.1 原先的误判
 
-- `edu-live/protect/campus/pageForRegionTour`
-- `edu-live/protect/building|floor/pageForRegionTour`
-- `edu-live/protect/recordEquipment/pageForRegionTour`
-- `edu-live/protect/live/itemForRegionTour`、`itemWithLiveMember`
-- `edu-basic/protect/school/pageForRegionalLiveRoom`
+初测时 `/protect/` 系列全部 401「当前账号权限不足」，据此判断"账号缺区域巡课权限"。
+**这个判断是错的。** 同一批能力的 `/public/` 版本可用，账号没有问题。
 
-但 `edu-live/protect/live/pageEffectiveLive`（直播列表）与 `edu-video/*` 正常。请求头只认 `token`，已排除头部问题。
+### 5.2 实际可用的接口
 
-`userRpInfo` 显示该账号有 7 组角色、共 48/44/38/36/65/20 项权限码（P2、P3、P21、P31、P63…），但**不含区域巡课所需权限**。
+| 能力 | 接口 | 状态 |
+|---|---|---|
+| 教室列表 | `edu-live/public/recordEquipment/page?schoolId=` | ✅ 返回真实教室 |
+| 校区 | `edu-live/public/campus/page?schoolId=` | ✅（该校区无记录，空数组） |
+| 楼栋/楼层 | `edu-live/public/building|floor/page` | ✅ 但需 campusId/buildingId |
+| 取直播流 | `edu-live/public/live/liveStream?id=&schoolId=` | ✅ 权限通过，夜间无直播故返回「直播不存在」 |
+| 直播列表 | `edu-live/protect/live/pageEffectiveLive` | ✅ |
+| 点播播放地址 | `edu-video/protect/video/itemPlayWithSignalNames?id=` | ✅ |
+| **区域巡课（区域级视图）** | `edu-live/protect/*/pageForRegionTour` | ❌ 401（需区域授权） |
 
-**推断**：区域巡课是按「区域绑定」授权的独立权限位，需平台管理员为该账号（或督学账号）开通「区域巡课 / 在线巡课」模块权限。
+实测教室数据（西畴县兴街镇第二小学）：
 
-**影响**：没有它，客户端无法列出教室、无法进入巡课页主流程 —— 必须解决，否则项目无法验收。
+```
+西畴县兴街镇第二小学实验室201（二年级1班）
+西畴县兴街镇第二小学实验室202（二年级2班）hdmi口坏
+西畴县兴街镇第二小学教学楼104（四年级4班）
+```
+
+字段含 `id`（教室/设备 id）、`name`、`currentLiveId`（当前直播 id，夜间为 null）。
+
+### 5.3 对项目的影响
+
+- **核心巡课流程可以完全基于 public 接口实现**，不依赖区域授权。
+- `/protect/` 的 `pageForRegionTour` 只影响"区县级全景视图"，属于增强功能，可后置。
+- **直播流只能在课堂时段验证**（夜间 `currentLiveId` 为空）。这不影响开发，但 PoC 的"实时录制"一项必须等有课的时段复测。
+
+### 5.4 客户端取流链路（已确认）
+
+```
+① 选学校   edu-live/public/recordEquipment/page?schoolId=<sid>
+② 取教室   → 得到 equipment.id / currentLiveId
+③ 取流地址 edu-live/public/live/liveStream?id=<currentLiveId>&schoolId=<sid>
+④ 播放     签名 HLS（AES-128），无需 token 头
+⑤ 录制     ffmpeg -c copy（已验证）
+```
+
+### 5.5 Token 生命周期
+
+- JWT `exp` 实测约 **30 分钟**，`rp` 字段是位图权限集，`refreshToken` 可用于续期。
+- 客户端需实现：401 → 用 refreshToken 换新 token → 重试一次；失败再走登录。
 
 ## 6. 下一步
 
