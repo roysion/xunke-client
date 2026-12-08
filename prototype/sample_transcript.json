@@ -1,0 +1,36 @@
+{
+  "meta": {
+    "title": "三角形的内角和",
+    "subject": "数学",
+    "grade": "四年级",
+    "school": "样本学校",
+    "teacher": "样本教师",
+    "durationMs": 2400000,
+    "note": "PoC 用样例转写（非真实课堂录音）。用于验证评分引擎与提示词设计。"
+  },
+  "segments": [
+    { "start_ms": 0, "end_ms": 45000, "speaker": "teacher", "text": "上课。同学们，上节课我们认识了三角形，谁能说一说三角形按角可以分成哪几类？" },
+    { "start_ms": 47000, "end_ms": 58000, "speaker": "student", "text": "锐角三角形、直角三角形、钝角三角形。" },
+    { "start_ms": 60000, "end_ms": 95000, "speaker": "teacher", "text": "很好。今天我们要研究三角形的一个秘密。先请大家拿出学具袋里的三个三角形，量一量每个三角形的三个内角，把度数记在学习单上。" },
+    { "start_ms": 96000, "end_ms": 420000, "speaker": "student", "text": "（学生分组测量，教师巡视）" },
+    { "start_ms": 425000, "end_ms": 470000, "speaker": "teacher", "text": "第一组，你们量出来是多少？" },
+    { "start_ms": 472000, "end_ms": 495000, "speaker": "student", "text": "锐角三角形三个角是六十度、五十九度、六十一度，加起来一百八十度。" },
+    { "start_ms": 497000, "end_ms": 545000, "speaker": "teacher", "text": "加起来正好一百八十度。其他组呢？有没有不一样的？" },
+    { "start_ms": 547000, "end_ms": 575000, "speaker": "student", "text": "我们组是一百七十九度，差一度。" },
+    { "start_ms": 577000, "end_ms": 640000, "speaker": "teacher", "text": "为什么会有误差？想一想，我们的量角器准不准，读数的时侯有没有偏差？" },
+    { "start_ms": 900000, "end_ms": 960000, "speaker": "teacher", "text": "测量会有误差，那能不能不用量角器，用别的方法证明三个角加起来就是一百八十度？" },
+    { "start_ms": 962000, "end_ms": 1080000, "speaker": "student", "text": "（小组讨论，尝试撕角拼角）" },
+    { "start_ms": 1082000, "end_ms": 1130000, "speaker": "teacher", "text": "请看第三组，他们把三个角撕下来拼在一起，拼成了什么？" },
+    { "start_ms": 1132000, "end_ms": 1160000, "speaker": "student", "text": "拼成了一个平角，平角就是一百八十度。" },
+    { "start_ms": 1162000, "end_ms": 1230000, "speaker": "teacher", "text": "非常精彩！把三个角拼成一个平角，就说明三角形的内角和是一百八十度。这就是今天的结论。" },
+    { "start_ms": 1232000, "end_ms": 1300000, "speaker": "teacher", "text": "那么钝角三角形呢？直角三角形呢？也成立吗？请你们用刚才的方法自己验证一下。" },
+    { "start_ms": 1302000, "end_ms": 1560000, "speaker": "student", "text": "（学生独立操作验证）" },
+    { "start_ms": 1562000, "end_ms": 1620000, "speaker": "teacher", "text": "谁来汇报？" },
+    { "start_ms": 1622000, "end_ms": 1670000, "speaker": "student", "text": "直角三角形也是，九十度加两个锐角，一共一百八十度。" },
+    { "start_ms": 1672000, "end_ms": 1760000, "speaker": "teacher", "text": "很好。那老师问一个难一点的问题：一个三角形里能不能有两个直角？为什么？" },
+    { "start_ms": 1762000, "end_ms": 2210000, "speaker": "student", "text": "（学生思考，个别举手作答，说会超过一百八十度）" },
+    { "start_ms": 2212000, "end_ms": 2300000, "speaker": "teacher", "text": "因为两个直角就一百八十度了，再加一个角就超过一百八十度，所以不可能。今天你有什么收获？" },
+    { "start_ms": 2302000, "end_ms": 2380000, "speaker": "student", "text": "我知道了三角形内角和是一百八十度，还学会了用撕拼的方法验证。" },
+    { "start_ms": 2382000, "end_ms": 2400000, "speaker": "teacher", "text": "课后完成学习单上的三道练习。下课。" }
+  ]
+}
