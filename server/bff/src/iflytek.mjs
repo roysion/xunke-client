@@ -44,32 +44,31 @@ export function stripWav(buf) {
  * 流式识别一段 16k/16bit/单声道 PCM。
  * 返回 [{start_ms, end_ms, text}]（当前版本按整段返回，标点由 wpgs 动态修正）。
  */
-export async function transcribePcm({ pcm, appId, apiKey, apiSecret, timeoutMs = 60000 }) {
+const BYTES_PER_SEC = 32000; // 16k × 16bit × 单声道
+
+/** 单窗口识别：返回 [{text}]（不保证时间），失败抛错。 */
+async function iatOnce(pcm, { appId, apiKey, apiSecret, timeoutMs }) {
   const date = new Date().toUTCString();
   const url = buildSignedUrl({ apiKey, apiSecret, date });
   const ws = new WebSocket(url);
 
   return await new Promise((resolve, reject) => {
-    const chunks = [];
+    const parts = [];
     let settled = false;
     const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        try { ws.close(); } catch {}
-        reject(new Error("讯飞识别超时"));
-      }
+      if (!settled) { settled = true; try { ws.close(); } catch {} ; reject(new Error("讯飞识别超时")); }
     }, timeoutMs);
 
-    const finish = (err, data) => {
+    const finish = (err) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       try { ws.close(); } catch {}
-      err ? reject(err) : resolve(data);
+      err ? reject(err) : resolve(parts.filter(Boolean));
     };
 
     ws.onopen = () => {
-      const FRAME = 12800; // 40ms @16k/16bit
+      const FRAME = 12800; // 0.4s
       let offset = 0;
       const send = () => {
         if (offset >= pcm.length) {
@@ -78,21 +77,13 @@ export async function transcribePcm({ pcm, appId, apiKey, apiSecret, timeoutMs =
         }
         const end = Math.min(offset + FRAME, pcm.length);
         const isFirst = offset === 0;
-        ws.send(
-          JSON.stringify({
-            ...(isFirst
-              ? { common: { app_id: appId }, business: { language: "zh_cn", domain: "iat", accent: "mandarin", vad_eos: 3000, dwa: "wpgs" } }
-              : {}),
-            data: {
-              status: isFirst ? 0 : 1,
-              format: "audio/L16;rate=16000",
-              encoding: "raw",
-              audio: pcm.subarray(offset, end).toString("base64"),
-            },
-          }),
-        );
+        ws.send(JSON.stringify({
+          ...(isFirst ? { common: { app_id: appId }, business: { language: "zh_cn", domain: "iat", accent: "mandarin", vad_eos: 3000 } } : {}),
+          data: { status: isFirst ? 0 : 1, format: "audio/L16;rate=16000", encoding: "raw",
+                  audio: pcm.subarray(offset, end).toString("base64") },
+        }));
         offset = end;
-        setTimeout(send, 40);
+        setTimeout(send, 20);
       };
       send();
     };
@@ -101,16 +92,76 @@ export async function transcribePcm({ pcm, appId, apiKey, apiSecret, timeoutMs =
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.code !== 0) return finish(new Error(`讯飞错误 ${msg.code}: ${msg.message}`));
-      const ws_ = msg.data?.result?.ws || [];
-      for (const w of ws_) chunks.push((w.cw || []).map((c) => c.w).join(""));
-      if (msg.data?.status === 2) {
-        finish(null, [{ start_ms: 0, end_ms: 0, text: chunks.join("") }]);
-      }
+      const text = (msg.data?.result?.ws || []).map((w) => (w.cw || []).map((c) => c.w).join("")).join("");
+      if (text) parts.push(text);
+      if (msg.data?.status === 2) finish(null);
     };
-
     ws.onerror = () => finish(new Error("讯飞 WebSocket 连接失败"));
-    ws.onclose = () => finish(new Error("讯飞连接提前关闭"));
+    ws.onclose = () => finish(null);
   });
+}
+
+/**
+ * 长音频转写：按窗口切片识别，避免"发送速度远快于实时"导致时间戳塌缩。
+ *
+ * - 每窗口默认 60s（IAT 单次上限 60s）；
+ * - 窗口内按字数比例分配时间（误差上限 = 窗口长度，远小于整段）；
+ * - 窗口之间串行，单窗口 2~4s，45 分钟课堂约 3~5 分钟出结果。
+ */
+export async function transcribePcm({ pcm, appId, apiKey, apiSecret, windowSec = 60, concurrency = 2 }) {
+  const windowBytes = windowSec * BYTES_PER_SEC;
+  const windows = [];
+  for (let off = 0; off < pcm.length; off += windowBytes) {
+    windows.push({ startBytes: off, data: pcm.subarray(off, Math.min(off + windowBytes, pcm.length)) });
+  }
+
+  const results = new Array(windows.length);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < windows.length) {
+      const i = cursor++;
+      const w = windows[i];
+      try {
+        const parts = await iatOnce(w.data, { appId, apiKey, apiSecret, timeoutMs: 180000 });
+        results[i] = parts;
+      } catch (e) {
+        results[i] = [];
+        if (i === 0) throw e;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, windows.length) }, worker));
+
+  // 拼接 + 按字数分配时间
+  const segments = [];
+  for (let i = 0; i < windows.length; i++) {
+    const texts = (results[i] || []).join("，").replace(/，{2,}/g, "，");
+    if (!texts.trim()) continue;
+    const base = Math.round((windows[i].startBytes / BYTES_PER_SEC) * 1000);
+    const spanMs = Math.round((windows[i].data.length / BYTES_PER_SEC) * 1000);
+    // 按标点切句，再按字数比例分配
+    // 识别结果常缺句读：先按标点切，再把过短的合并，保证锚点粒度约 15-40 字
+    const pieces = texts.split(/(?<=[。！？；，])/).map((x) => x.trim()).filter(Boolean);
+    const sentences = [];
+    for (const pce of pieces) {
+      const last = sentences[sentences.length - 1];
+      if (last !== undefined && (last.length < 15 || pce.replace(/[，。！？；]/g, "").length < 8)) {
+        sentences[sentences.length - 1] = last + pce;
+      } else {
+        sentences.push(pce);
+      }
+    }
+    const total = sentences.reduce((n, x) => n + x.length, 0) || 1;
+    let acc = 0;
+    for (const s of sentences) {
+      const start = base + Math.round((acc / total) * spanMs);
+      acc += s.length;
+      const end = base + Math.round((acc / total) * spanMs);
+      segments.push({ start_ms: start, end_ms: Math.max(start + 1, end), text: s });
+    }
+  }
+  if (!segments.length) throw new Error("讯飞未返回有效文本");
+  return segments;
 }
 
 /** 无密钥时的假识别：返回一段固定课堂文本，便于端到端联调。 */

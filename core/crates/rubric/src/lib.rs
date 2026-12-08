@@ -180,8 +180,11 @@ impl Rubric {
             .ok_or_else(|| RubricError::UnknownDimension(id.to_string()))
     }
 
-    /// 加权总分。任一维度缺分则该维度不计入分子，但权重仍计入分母，
-    /// 这会系统性压低总分——因此调用方必须用 `coverage()` 检查覆盖率。
+    /// 加权总分（按**已覆盖权重**归一化）。
+    ///
+    /// 不能除以总权重 100：缺失维度只进分母不进分子会系统性压低总分
+    /// （实测同一节课 45% 覆盖率下算出 33 分，归一化后是 80 分，结论相反）。
+    /// 覆盖率由 `coverage()` 单独返回，报告必须同时展示二者。
     pub fn total(&self, scores: &[DimensionScore]) -> Option<f64> {
         let mut acc = 0.0f64;
         let mut weights = 0i32;
@@ -192,11 +195,10 @@ impl Rubric {
                 acc += v * d.weight as f64;
             }
         }
-        let denom: i32 = self.dimensions.iter().map(|d| d.weight).sum();
-        if weights == 0 || denom == 0 {
+        if weights == 0 {
             return None;
         }
-        Some(acc / denom as f64)
+        Some(acc / weights as f64)
     }
 
     /// 已评分维度覆盖的权重占比（0-100），用于判断结论可信度。
@@ -266,6 +268,20 @@ mod tests {
         assert!((total - 90.0).abs() < 1e-9);
         assert_eq!(r.level_for(total).unwrap().label, "优秀");
         assert_eq!(r.coverage(&scores), 100);
+    }
+
+    #[test]
+    fn partial_coverage_normalizes_instead_of_deflating() {
+        // d2 权重 30、得分 80；若按 /100 会得 24 分（误导），归一化后应仍是 80
+        let r = sample();
+        let scores = vec![DimensionScore {
+            dimension_id: "d2".into(),
+            score: Some(80.0),
+            evidence_refs: vec![],
+            rationale: String::new(),
+        }];
+        assert!((r.total(&scores).unwrap() - 80.0).abs() < 1e-9);
+        assert_eq!(r.coverage(&scores), 30);
     }
 
     #[test]

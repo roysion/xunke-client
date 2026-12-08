@@ -59,7 +59,24 @@ auth   = 'api_key="<key>", algorithm="hmac-sha256", headers="host date request-l
 - 每 40ms 一帧（12800 字节）推送，`dwa: wpgs` 开启动态修正。
 - 无密钥时返回 `mock` 片段，保证端到端可联调。
 
-**待验证**：签名与帧协议需用真实 `IFLYTEK_*` 密钥跑一次；当前仅验证了无密钥降级路径与 WAV 解析。
+### 实测结果（2026-12-09 01:25，真实课堂音频）
+
+| 项 | 结果 |
+|---|---|
+| 签名与鉴权 | ✅ 通过 |
+| 识别速度 | 60s 音频约 2s（**~30 倍实时**） |
+| 输出 | 分句文本 + 时间戳（窗口内按字数比例分配） |
+| 术语识别 | ✅ 教育/心理领域词准确（"自杀家族史""高危时期""课件"） |
+
+**踩过的坑：**
+
+1. **录音文件转写（LFASR）接口未开通** —— 返回 `26601 非法应用信息|no appId info`。该 AppID 只开了「语音听写（IAT）」，走不了长音频转写。
+2. **IAT 返回的 `sn` 不能用作句序** —— 按 sn 覆盖会只剩最后一分片（实测只剩一个"。"）。
+3. **发送快于实时会让时间戳塌缩** —— 一次送完整段时，所有文本被压到末尾几秒。
+   → 改为 **60s 分窗**：窗口内误差 ≤ 60s，且可并发，45 分钟课堂约 3–5 分钟出结果。
+
+**精度说明**：窗口内时间按字数比例分配，属估算而非 ASR 原生时间戳。
+对"证据锚点"够用（因为还会按 quote 回锚到真实片段），但不能再当作精确时间轴。
 
 ## 4. Flutter 四端骨架
 
@@ -104,7 +121,18 @@ flutter build linux --target-platform linux-arm64   # 麒麟 arm64
 ### 未验证
 
 - `flutter build linux`：本机缺 GTK/clang/ninja 工具链，未编译。
-- 真机运行、播放器（media_kit）与录制（ffmpeg）尚未接入。
+- 真机运行未验证（本机无 Android SDK / GTK 工具链）。
+- 录制（ffmpeg）尚未接入。
+
+## 4.1 播放器（media_kit / libmpv）
+
+已接入 `media_kit` + `media_kit_video` + `media_kit_libs_video`：
+
+- `lib/widgets/player_view.dart`：`Player` + `VideoController` 封装，切换 URL 自动重开；
+- `room_page.dart`：取到流后**自动播放第一路**，优先 HLS（AES-128 原生支持），其次 FLV；
+- 后续录制将复用同一个 `Player` 实例的连接，避免二次拉流。
+
+> Linux/麒麟运行需系统装 `libmpv2`；Windows/Android/iOS 由 `media_kit_libs_video` 自带。
 
 ## 5. BFF 端到端实测（2026-12-09 01:10）
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../widgets/player_view.dart';
 
 /// 教室详情：取流地址 → 播放（占位）→ 录制（占位）→ AI 分析（占位）。
 ///
@@ -20,6 +21,16 @@ class _RoomPageState extends State<RoomPage> {
   List<Map<String, dynamic>>? _streams;
   bool _loading = false;
   String? _error;
+  String? _playingUrl;
+
+  /// 优先 HLS（四端一致、支持 AES-128），其次 FLV。
+  String? _bestUrl(Map<String, dynamic> s) {
+    final hls = s['hls']?.toString();
+    final flv = s['flv']?.toString();
+    if (hls != null && hls.isNotEmpty) return hls;
+    if (flv != null && flv.isNotEmpty) return flv;
+    return null;
+  }
 
   String? get _liveId => widget.room['currentLiveId']?.toString();
 
@@ -42,6 +53,8 @@ class _RoomPageState extends State<RoomPage> {
       setState(() {
         _streams = s;
         _loading = false;
+        // 取到流即自动开播第一路，减少一次点击
+        if (s.isNotEmpty) _playingUrl = _bestUrl(s.first);
       });
     } catch (e) {
       if (!mounted) return;
@@ -62,17 +75,19 @@ class _RoomPageState extends State<RoomPage> {
         children: [
           AspectRatio(
             aspectRatio: 16 / 9,
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.black87,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Center(
-                child: _loading
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : Text(
-                        liveId == null ? '当前无直播（夜间或未开课）' : '播放器待接入 media_kit',
-                        style: const TextStyle(color: Colors.white70),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                color: Colors.black,
+                child: _playingUrl != null
+                    ? PlayerView(url: _playingUrl!, key: ValueKey(_playingUrl))
+                    : Center(
+                        child: _loading
+                            ? const CircularProgressIndicator(color: Colors.white)
+                            : Text(
+                                liveId == null ? '当前无直播（夜间或未开课）' : '点击「取流」加载画面',
+                                style: const TextStyle(color: Colors.white70),
+                              ),
                       ),
               ),
             ),
@@ -89,6 +104,10 @@ class _RoomPageState extends State<RoomPage> {
                 child: ListTile(
                   dense: true,
                   leading: const Icon(Icons.link),
+                  onTap: () {
+                    final u = _bestUrl(s);
+                    if (u != null) setState(() => _playingUrl = u);
+                  },
                   title: Text('${s['name'] ?? s['streamNo'] ?? '流'}'),
                   subtitle: Text(
                     (s['hls'] ?? s['flv'] ?? '').toString(),

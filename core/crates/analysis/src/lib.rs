@@ -5,6 +5,8 @@
 //! 2. **证据必可回溯**：每个结论都带 `Evidence`（时间戳 + 原文），无证据不生成结论；
 //! 3. **模型无关**：通过 `LlmProvider` 抽象，DeepSeek/通义/智谱/本地模型皆可注入。
 
+pub mod scoring;
+
 use serde::{Deserialize, Serialize};
 
 /// 转写片段（ASR 输出）。
