@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../widgets/player_view.dart';
+import 'report_page.dart';
 
 /// 教室详情：取流地址 → 播放（占位）→ 录制（占位）→ AI 分析（占位）。
 ///
@@ -150,8 +151,8 @@ class _RoomPageState extends State<RoomPage> {
               title: const Text('AI 分析报告'),
               subtitle: const Text('转写 → 六维量表评分 → 证据锚点'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('待接入：转写 + 量表引擎')),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ReportPage()),
               ),
             ),
           ),

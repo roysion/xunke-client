@@ -1,0 +1,16 @@
+[package]
+name = "xunke-score-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "xunke-score"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+xunke-rubric = { path = "../rubric" }
+xunke-analysis = { path = "../analysis" }

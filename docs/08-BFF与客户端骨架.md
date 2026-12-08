@@ -134,6 +134,40 @@ flutter build linux --target-platform linux-arm64   # 麒麟 arm64
 
 > Linux/麒麟运行需系统装 `libmpv2`；Windows/Android/iOS 由 `media_kit_libs_video` 自带。
 
+## 4.2 分析端点（/analysis/score）
+
+```
+POST /analysis/score
+{ "transcript": {"meta":{"durationMs":…},"segments":[…]}, "model":"deepseek-chat" }
+# 或演示：{ "sample": true }  ← 用 prototype/sample_transcript.json
+```
+
+分工：
+
+| 环节 | 归属 |
+|---|---|
+| 量表解析、提示词构造、硬指标、证据回锚、加权/覆盖率 | **Rust**（`xunke-score` CLI） |
+| 模型调用、并发（3）、单维失败降级 | Node（BFF） |
+
+响应含：六维分数、置信度、**证据锚点（真实时间戳）**、建议、总分/覆盖率/等级、token 与耗时。
+
+**无有效证据时不给分**：回锚失败的证据全部丢弃，若某维度一条都不剩，`score` 强制为 null——这是刻意的，宁可报告"证据不足"也不给假分。
+
+### 运行时依赖
+
+BFF 通过子进程调用 `xunke-score`：
+
+```bash
+SCORE_BIN=/path/to/xunke-score npm start
+```
+
+二进制由 CI 构建并作为 artifact 发布（`xunke-score-linux-x64`），本地开发可下载：
+
+```bash
+gh run download -n xunke-score-linux-x64 -D .tools/bin -R roysion/xunke-client
+chmod +x .tools/bin/xunke-score
+```
+
 ## 5. BFF 端到端实测（2026-12-09 01:10）
 
 用真实账号走完 BFF 全链路：

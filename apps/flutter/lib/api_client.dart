@@ -87,6 +87,21 @@ class ApiClient {
     throw ApiException((r is Map ? r['message'] : null)?.toString() ?? '获取教室失败');
   }
 
+  /// 课堂分析：转写 → 六维评分报告。transcript 为空时用 BFF 样例。
+  Future<Map<String, dynamic>> scoreLesson(Map<String, dynamic>? transcript) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/analysis/score'),
+      headers: {'Content-Type': 'application/json', ..._auth},
+      body: jsonEncode(transcript == null ? {'sample': true} : {'transcript': transcript}),
+      timeout: const Duration(minutes: 5),
+    );
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '分析失败');
+    }
+    return (body as Map).cast<String, dynamic>();
+  }
+
   /// 取某个教室当前直播的流地址。
   Future<List<Map<String, dynamic>>> liveStream(String liveId, String schoolId) async {
     final r = await get('edu-live/public/live/liveStream',

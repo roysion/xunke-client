@@ -37,6 +37,15 @@ jobs:
         run: cargo clippy --all-targets
       - name: test
         run: cargo test --all
+      - name: build score cli
+        run: cargo build --release -p xunke-score-cli
+      - name: upload score cli
+        uses: actions/upload-artifact@v4
+        with:
+          name: xunke-score-linux-x64
+          path: core/target/release/xunke-score
+          if-no-files-found: error
+          retention-days: 14
 
   bff:
     name: bff (node)

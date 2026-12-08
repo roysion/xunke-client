@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { PlatformClient } from "./platform.mjs";
 import { transcribePcm, stripWav, mockTranscribe, asrConfigFromEnv } from "./iflytek.mjs";
+import { scoreLesson, engineAvailable } from "./analysis.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONF = path.join(HERE, "..", "conf");
@@ -151,6 +152,43 @@ async function handle(req, res) {
       return sendJson(res, 200, { provider: "iflytek", segments });
     } catch (e) {
       return sendJson(res, 502, { error: String(e.message || e) });
+    }
+  }
+
+  // 评分引擎健康检查
+  if (p === "/analysis/health" && req.method === "GET") {
+    const ok = await engineAvailable();
+    return sendJson(res, 200, {
+      engine: ok,
+      asr: asr.provider,
+      model: process.env.DEEPSEEK_MODEL || "deepseek-chat",
+      deepseekKey: Boolean(process.env.DEEPSEEK_KEY),
+    });
+  }
+
+  // 课堂分析：转写 → 六维评分报告
+  if (p === "/analysis/score" && req.method === "POST") {
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    let transcript = body.transcript;
+    if (!transcript && body.sample) {
+      // 演示样例：无需录音即可跑通"转写→评分→报告"
+      const samplePath = path.resolve(process.cwd(), "../../prototype/sample_transcript.json");
+      transcript = JSON.parse(fs.readFileSync(samplePath, "utf8"));
+    }
+    if (!transcript || !Array.isArray(transcript.segments) || transcript.segments.length === 0) {
+      return sendJson(res, 400, { error: "缺少 transcript.segments（或传 sample:true）" });
+    }
+    const key = process.env.DEEPSEEK_KEY;
+    if (!key) return sendJson(res, 503, { error: "未配置 DEEPSEEK_KEY" });
+    if (!(await engineAvailable())) {
+      return sendJson(res, 503, { error: "评分引擎不可用：未找到 xunke-score（构建 core/crates/score-cli）" });
+    }
+    try {
+      const report = await scoreLesson(transcript, key);
+      log(`分析完成 total=${report.total} coverage=${report.coverage} ${report.meta?.elapsedMs}ms tokens=${report.meta?.tokens}`);
+      return sendJson(res, 200, report);
+    } catch (e) {
+      return sendJson(res, 500, { error: String(e.message || e) });
     }
   }
 
