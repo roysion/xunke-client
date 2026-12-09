@@ -98,15 +98,22 @@ async function pool(items, limit, worker) {
  * @param {{meta?: object, segments: object[]}} transcript
  * @param {string} key DeepSeek API Key
  */
-export async function scoreLesson(transcript, key) {
+export async function scoreLesson(transcript, key, rubricJson = null) {
   const started = Date.now();
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "xunke-"));
   const trPath = path.join(dir, "transcript.json");
   const draftsPath = path.join(dir, "drafts.json");
   await fs.writeFile(trPath, JSON.stringify(transcript), "utf8");
 
+  // 自定义量表：客户端上传的 JSON 落到临时文件，交给 Rust 引擎解析
+  let rubricPath = RUBRIC_PATH;
+  if (rubricJson && typeof rubricJson === "object") {
+    rubricPath = path.join(dir, "rubric.json");
+    await fs.writeFile(rubricPath, JSON.stringify(rubricJson), "utf8");
+  }
+
   try {
-    const prompts = await runEngine(["prompts", "--rubric", RUBRIC_PATH, "--transcript", trPath]);
+    const prompts = await runEngine(["prompts", "--rubric", rubricPath, "--transcript", trPath]);
     let tokens = 0;
     const drafts = {};
     await pool(prompts, 3, async (item) => {
@@ -124,7 +131,7 @@ export async function scoreLesson(transcript, key) {
     const result = await runEngine([
       "aggregate",
       "--rubric",
-      RUBRIC_PATH,
+      rubricPath,
       "--transcript",
       trPath,
       "--drafts",
