@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +7,7 @@ import '../app_state.dart';
 import '../widgets/native_hls_view.dart';
 import '../widgets/player_view.dart';
 import 'login_page.dart';
+import 'live_rooms_page.dart';
 import 'report_page.dart';
 
 class RoomOpenException implements Exception {
@@ -306,7 +309,7 @@ class _RoomPageState extends State<RoomPage> {
               const SizedBox(width: 12),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: mainUrl == null ? null : () => _showRecordSheet(mainUrl),
+                  onPressed: mainUrl == null ? null : () => _startRecord(mainUrl),
                   icon: const Icon(Icons.fiber_manual_record),
                   label: const Text('录制'),
                 ),
@@ -315,13 +318,64 @@ class _RoomPageState extends State<RoomPage> {
           ),
           const SizedBox(height: 20),
           Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('评价量表', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  const Text(
+                    '默认使用内置「六维」品质课堂教学评价量表；也可上传自定义量表后分析。',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _uploadRubric,
+                          icon: const Icon(Icons.upload_file, size: 18),
+                          label: const Text('上传量表'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const ReportPage()),
+                          ),
+                          icon: const Icon(Icons.rule, size: 18),
+                          label: const Text('内置六维'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
             child: ListTile(
               leading: const Icon(Icons.insights_outlined),
               title: const Text('AI 分析报告'),
-              subtitle: const Text('转写 → 六维量表评分 → 证据锚点'),
+              subtitle: const Text('转写 → 量表评分 → 证据锚点'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const ReportPage()),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.movie_outlined),
+              title: const Text('录制记录'),
+              subtitle: const Text('查看服务端录制的课堂视频'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const RecordsPage()),
               ),
             ),
           ),
@@ -330,23 +384,87 @@ class _RoomPageState extends State<RoomPage> {
     );
   }
 
-  void _showRecordSheet(String url) {
-    showModalBottomSheet<void>(
+  Future<void> _uploadRubric() async {
+    final ctrl = TextEditingController();
+    final json = await showDialog<String>(
       context: context,
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('录制', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            const Text('服务端录制：复用拉流连接 + ffmpeg -c copy，零转码。'),
-            const SizedBox(height: 8),
-            SelectableText(url, style: const TextStyle(fontSize: 11, color: Colors.grey)),
-          ],
+      builder: (ctx) => AlertDialog(
+        title: const Text('上传量表'),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                '粘贴量表 JSON（需包含 schemaVersion/id/name/scoring/dimensions，权重合计 100）。',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: ctrl,
+                maxLines: 8,
+                style: const TextStyle(fontSize: 11),
+                decoration: const InputDecoration(
+                  hintText: '{\"schemaVersion\":\"1.0.0\", ...}',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
         ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('使用')),
+        ],
       ),
     );
+    if (json == null || json.trim().isEmpty) return;
+    try {
+      final rubric = jsonDecode(json) as Map<String, dynamic>;
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ReportPage(rubric: rubric, title: '自定义量表分析'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('量表 JSON 解析失败：$e')));
+    }
   }
+
+  Future<void> _startRecord(String url) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('开始录制'),
+        content: const Text('将在服务端拉流录制（-c copy 零转码），最长 60 分钟。\n录制期间可随时停止。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('开始')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final r = await api.startRecord(url, widget.room['name']?.toString() ?? '课堂录制');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('录制已开始：${r['name']}'),
+          action: SnackBarAction(
+            label: '录制记录',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const RecordsPage()),
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('录制失败：$e')));
+    }
+  }
+
+
 }
