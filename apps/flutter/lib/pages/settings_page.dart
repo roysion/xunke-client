@@ -21,6 +21,14 @@ class _SettingsPageState extends State<SettingsPage> {
   late bool _insecure = AppState.settings.allowInsecureTls;
   late final TextEditingController _token =
       TextEditingController(text: AppState.settings.accessToken);
+  late final TextEditingController _deepseek =
+      TextEditingController(text: AppState.settings.deepseekKey);
+  late final TextEditingController _iflyApp =
+      TextEditingController(text: AppState.settings.iflytekAppId);
+  late final TextEditingController _iflyKey =
+      TextEditingController(text: AppState.settings.iflytekApiKey);
+  late final TextEditingController _iflySec =
+      TextEditingController(text: AppState.settings.iflytekApiSecret);
   bool _testing = false;
   String? _testResult;
   bool _testOk = false;
@@ -29,6 +37,10 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     _url.dispose();
     _token.dispose();
+    _deepseek.dispose();
+    _iflyApp.dispose();
+    _iflyKey.dispose();
+    _iflySec.dispose();
     super.dispose();
   }
 
@@ -72,6 +84,10 @@ class _SettingsPageState extends State<SettingsPage> {
       baseUrl: url,
       insecure: _insecure,
       accessToken: _token.text.trim(),
+      deepseekKey: _deepseek.text.trim(),
+      iflytekAppId: _iflyApp.text.trim(),
+      iflytekApiKey: _iflyKey.text.trim(),
+      iflytekApiSecret: _iflySec.text.trim(),
     );
     if (!mounted) return;
     if (widget.onDone != null) {
@@ -129,7 +145,41 @@ class _SettingsPageState extends State<SettingsPage> {
               border: OutlineInputBorder(),
             ),
           ),
+          const SizedBox(height: 16),
+          const Text('模型 API（留空则用服务端配置）',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
           const SizedBox(height: 8),
+          TextField(
+            controller: _deepseek,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'DeepSeek API Key',
+              hintText: 'sk-...（用于量表分析）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _iflyApp,
+            decoration: const InputDecoration(
+              labelText: '讯飞 APPID',
+              hintText: '用于语音转写',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _iflyKey,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: '讯飞 APIKey', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _iflySec,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: '讯飞 APISecret', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 16),
           Row(
             children: [
               Expanded(
