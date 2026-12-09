@@ -13,30 +13,40 @@ class AppState {
 
   static Future<void> init() async {
     settings = await AppSettings.load();
-    api = ApiClient(
-      baseUrl: settings.baseUrl,
-      allowInsecureTls: settings.allowInsecureTls,
-      accessToken: settings.accessToken,
-    );
+    api = _build();
   }
+
+  static ApiClient _build() => ApiClient(
+        baseUrl: settings.baseUrl,
+        allowInsecureTls: settings.allowInsecureTls,
+        accessToken: settings.accessToken,
+        deepseekKey: settings.deepseekKey,
+        iflytekAppId: settings.iflytekAppId,
+        iflytekApiKey: settings.iflytekApiKey,
+        iflytekApiSecret: settings.iflytekApiSecret,
+      );
 
   /// 更新服务器地址后重建客户端（会话失效，需重新登录）。
   static Future<void> updateServer({
     required String baseUrl,
     required bool insecure,
     String? accessToken,
+    String? deepseekKey,
+    String? iflytekAppId,
+    String? iflytekApiKey,
+    String? iflytekApiSecret,
   }) async {
     settings = settings.copyWith(
       baseUrl: baseUrl,
       allowInsecureTls: insecure,
       accessToken: accessToken,
+      deepseekKey: deepseekKey,
+      iflytekAppId: iflytekAppId,
+      iflytekApiKey: iflytekApiKey,
+      iflytekApiSecret: iflytekApiSecret,
     );
     await settings.save();
-    api = ApiClient(
-      baseUrl: baseUrl,
-      allowInsecureTls: settings.allowInsecureTls,
-      accessToken: settings.accessToken,
-    );
+    api = _build();
   }
 }
 
