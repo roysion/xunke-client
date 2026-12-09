@@ -5,6 +5,7 @@ import '../api_client.dart';
 import 'login_page.dart';
 import 'live_capture_page.dart';
 import 'report_page.dart';
+import 'today_live_page.dart';
 import 'rooms_page.dart';
 import 'settings_page.dart';
 
@@ -117,6 +118,22 @@ class _HomePageState extends State<HomePage> {
         ),
       );
 
+  List<Map<String, dynamic>> get _items {
+    final s = _summary ?? const {};
+    final today = (s['today'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return ((today['items'] as List?) ?? const [])
+        .map((e) => (e as Map).cast<String, dynamic>())
+        .toList();
+  }
+
+  void _openLive({String title = '今日直播', bool onlyLive = false}) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TodayLivePage(items: _items, title: title, onlyLive: onlyLive),
+      ),
+    );
+  }
+
   Widget _stats() {
     if (_loading) {
       return const Padding(
@@ -135,26 +152,35 @@ class _HomePageState extends State<HomePage> {
       children: [
         Row(
           children: [
-            _statCard('学校', '$schools', Icons.school_outlined, Colors.blue),
+            _statCard('学校', '$schools', Icons.school_outlined, Colors.blue,
+                () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => RoomsPage(user: widget.user)),
+                    )),
             const SizedBox(width: 10),
-            _statCard('今日场次', '$total', Icons.event_note_outlined, Colors.orange),
+            _statCard('今日场次', '$total', Icons.event_note_outlined, Colors.orange,
+                () => _openLive(title: '今日直播')),
           ],
         ),
         const SizedBox(height: 10),
         Row(
           children: [
-            _statCard('进行中', '$live', Icons.sensors, Colors.green),
+            _statCard('进行中', '$live', Icons.sensors, Colors.green,
+                () => _openLive(title: '进行中的直播', onlyLive: true)),
             const SizedBox(width: 10),
-            _statCard('在播教室', '$liveRooms', Icons.videocam_outlined, Colors.purple),
+            _statCard('在播教室', '$liveRooms', Icons.videocam_outlined, Colors.purple,
+                () => _openLive(title: '在播教室', onlyLive: true)),
           ],
         ),
       ],
     );
   }
 
-  Widget _statCard(String label, String value, IconData icon, Color color) {
+  Widget _statCard(String label, String value, IconData icon, Color color, [VoidCallback? onTap]) {
     return Expanded(
       child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
           child: Column(
@@ -171,6 +197,7 @@ class _HomePageState extends State<HomePage> {
               Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
             ],
           ),
+        ),
         ),
       ),
     );
