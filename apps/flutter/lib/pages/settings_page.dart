@@ -1,0 +1,151 @@
+import 'package:flutter/material.dart';
+
+import '../api_client.dart';
+import '../app_state.dart';
+import '../settings.dart';
+
+/// 服务器设置：地址/端口可改 + 连通性测试 + 自签证书开关。
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key, this.isFirstRun = false, this.onDone});
+
+  final bool isFirstRun;
+  final VoidCallback? onDone;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late final TextEditingController _url =
+      TextEditingController(text: AppState.settings.baseUrl);
+  late bool _insecure = AppState.settings.allowInsecureTls;
+  bool _testing = false;
+  String? _testResult;
+  bool _testOk = false;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  Future<void> _test() async {
+    setState(() {
+      _testing = true;
+      _testResult = null;
+    });
+    try {
+      final url = AppSettings.normalize(_url.text);
+      final client = ApiClient(baseUrl: url, allowInsecureTls: _insecure);
+      final msg = await client.ping();
+      setState(() {
+        _testOk = true;
+        _testResult = msg;
+        _testing = false;
+      });
+    } catch (e) {
+      setState(() {
+        _testOk = false;
+        _testResult = '连接失败：$e';
+        _testing = false;
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    final url = AppSettings.normalize(_url.text);
+    if (url.isEmpty) {
+      setState(() {
+        _testOk = false;
+        _testResult = '请填写服务器地址';
+      });
+      return;
+    }
+    await AppState.updateServer(baseUrl: url, insecure: _insecure);
+    if (!mounted) return;
+    if (widget.onDone != null) {
+      widget.onDone!();
+    } else {
+      Navigator.of(context).pop(true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.isFirstRun ? '连接设置' : '服务器设置'),
+        automaticallyImplyLeading: !widget.isFirstRun,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          if (widget.isFirstRun)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 16),
+              child: Text(
+                '首次使用请填写巡课服务的地址。\n例如 https://192.168.1.10:8443 或 https://bff.example.com',
+                style: TextStyle(fontSize: 13, color: Colors.grey),
+              ),
+            ),
+          TextField(
+            controller: _url,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: '服务器地址（含端口）',
+              hintText: 'https://192.168.1.10:8443',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            value: _insecure,
+            onChanged: (v) => setState(() => _insecure = v),
+            title: const Text('允许自签证书'),
+            subtitle: const Text('自建 BFF 默认用自签证书，关闭后需配置受信任证书', style: TextStyle(fontSize: 12)),
+            contentPadding: EdgeInsets.zero,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _testing ? null : _test,
+                  icon: _testing
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.wifi_tethering),
+                  label: const Text('测试连接'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _save,
+                  icon: const Icon(Icons.save_outlined),
+                  label: const Text('保存'),
+                ),
+              ),
+            ],
+          ),
+          if (_testResult != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: _testOk
+                    ? Colors.green.withValues(alpha: 0.12)
+                    : Theme.of(context).colorScheme.error.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                (_testOk ? '✅ ' : '❌ ') + _testResult!,
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
