@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import 'quality_page.dart';
 import 'room_page.dart';
 
 /// 教室列表：先把"学校 → 教室"链路打通，区域/楼栋/楼层后续补。
@@ -70,6 +71,18 @@ class _RoomsPageState extends State<RoomsPage> {
                   .map((r) => PopupMenuItem(value: r, child: Text(r['schoolName']?.toString() ?? '')))
                   .toList(),
             ),
+          IconButton(
+            tooltip: '按信号分组',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => QualityPage(
+                  schoolId: _current['schoolId'] as String,
+                  schoolName: _current['schoolName']?.toString() ?? '学校',
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.grid_view_rounded),
+          ),
           IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
         ],
       ),
