@@ -19,6 +19,8 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _url =
       TextEditingController(text: AppState.settings.baseUrl);
   late bool _insecure = AppState.settings.allowInsecureTls;
+  late final TextEditingController _token =
+      TextEditingController(text: AppState.settings.accessToken);
   bool _testing = false;
   String? _testResult;
   bool _testOk = false;
@@ -26,6 +28,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     _url.dispose();
+    _token.dispose();
     super.dispose();
   }
 
@@ -36,7 +39,11 @@ class _SettingsPageState extends State<SettingsPage> {
     });
     try {
       final url = AppSettings.normalize(_url.text);
-      final client = ApiClient(baseUrl: url, allowInsecureTls: _insecure);
+      final client = ApiClient(
+        baseUrl: url,
+        allowInsecureTls: _insecure,
+        accessToken: _token.text.trim(),
+      );
       final msg = await client.ping();
       setState(() {
         _testOk = true;
@@ -61,7 +68,11 @@ class _SettingsPageState extends State<SettingsPage> {
       });
       return;
     }
-    await AppState.updateServer(baseUrl: url, insecure: _insecure);
+    await AppState.updateServer(
+      baseUrl: url,
+      insecure: _insecure,
+      accessToken: _token.text.trim(),
+    );
     if (!mounted) return;
     if (widget.onDone != null) {
       widget.onDone!();
@@ -105,6 +116,18 @@ class _SettingsPageState extends State<SettingsPage> {
             title: const Text('允许自签证书'),
             subtitle: const Text('自建 BFF 默认用自签证书，关闭后需配置受信任证书', style: TextStyle(fontSize: 12)),
             contentPadding: EdgeInsets.zero,
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _token,
+            obscureText: true,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: '访问口令（高级）',
+              hintText: '留空则使用客户端内置口令',
+              helperText: '服务端换了口令时才需要填这里',
+              border: OutlineInputBorder(),
+            ),
           ),
           const SizedBox(height: 8),
           Row(
