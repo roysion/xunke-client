@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../account_store.dart';
 import '../api_client.dart';
 import '../app_state.dart';
-import 'rooms_page.dart';
+import 'home_page.dart';
 import 'settings_page.dart';
 
 /// 验证码结果（code + captchaKey）。
@@ -108,7 +108,7 @@ class _LoginPageState extends State<LoginPage> {
       }
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => RoomsPage(user: user)),
+        MaterialPageRoute(builder: (_) => HomePage(user: user)),
       );
     } catch (e) {
       if (!mounted) return;
