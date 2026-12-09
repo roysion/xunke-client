@@ -7,6 +7,13 @@ import 'package:http/io_client.dart';
 /// BFF 客户端：客户端只与自建 BFF 通信（HTTPS）。
 ///
 /// 服务器地址在运行时配置（见 `settings.dart`），支持开发期自签证书。
+///
+/// 访问口令内置在客户端：挡住公网扫描与陌生调用。
+/// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
+const String kAccessToken = String.fromEnvironment(
+  'BFF_ACCESS_TOKEN',
+  defaultValue: '56cd2b9cb19a83f52131bb1b7b6744a816a5ac5b',
+);
 class ApiClient {
   ApiClient({required this.baseUrl, this.allowInsecureTls = true})
       : _http = _buildHttpClient(allowInsecureTls);
@@ -27,8 +34,10 @@ class ApiClient {
     return IOClient(inner);
   }
 
+  Map<String, String> get _common => {'X-Access-Token': kAccessToken};
+
   Map<String, String> get _auth =>
-      _session == null ? {} : {'Authorization': 'Bearer $_session'};
+      _session == null ? _common : {..._common, 'Authorization': 'Bearer $_session'};
 
   bool get isLoggedIn => _session != null;
 
@@ -39,7 +48,7 @@ class ApiClient {
   /// 连通性检测：用于设置页的"测试连接"。
   Future<String> ping() async {
     final res = await _http
-        .get(Uri.parse('$baseUrl/healthz'))
+        .get(Uri.parse('$baseUrl/healthz'), headers: _common)
         .timeout(const Duration(seconds: 10));
     if (res.statusCode != 200) throw ApiException('HTTP ${res.statusCode}');
     final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
@@ -48,7 +57,7 @@ class ApiClient {
 
   Future<(List<int>, String)> fetchCaptcha(String captchaKey) async {
     final res = await _http
-        .get(Uri.parse('$baseUrl/auth/captcha?key=$captchaKey'))
+        .get(Uri.parse('$baseUrl/auth/captcha?key=$captchaKey'), headers: _common)
         .timeout(const Duration(seconds: 20));
     if (res.statusCode != 200) {
       throw ApiException('取验证码失败：HTTP ${res.statusCode}');
@@ -66,7 +75,7 @@ class ApiClient {
     final res = await _http
         .post(
           Uri.parse('$baseUrl/auth/login'),
-          headers: {'Content-Type': 'application/json'},
+          headers: {'Content-Type': 'application/json', ..._common},
           body: jsonEncode({
             'loginNo': loginNo,
             'password': password,
