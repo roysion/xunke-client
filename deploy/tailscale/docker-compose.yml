@@ -1,0 +1,43 @@
+# 内网穿透方案：Tailscale 组网，不暴露公网端口、不需要域名与备案。
+#
+# 用法：
+#   1) 在 https://login.tailscale.com 创建 auth key
+#   2) 填 .env（同 ../.env.example），并加 TS_AUTHKEY
+#   3) docker compose -f deploy/tailscale/docker-compose.yml up -d
+#   4) 手机装 Tailscale 并登录同一账号
+#   5) App 里填 http://<NAS 的 Tailscale IP>:8080
+
+services:
+  bff:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      PLATFORM_BASE: ${PLATFORM_BASE:-http://183.224.148.37:90}
+      DEEPSEEK_KEY: ${DEEPSEEK_KEY}
+      IFLYTEK_APPID: ${IFLYTEK_APPID}
+      IFLYTEK_APIKEY: ${IFLYTEK_APIKEY}
+      IFLYTEK_APISECRET: ${IFLYTEK_APISECRET}
+      BFF_PORT_HTTP: "8080"
+      BFF_ENABLE_HTTP: "1"
+      SCORE_BIN: /usr/local/bin/xunke-score
+    networks: [ts]
+
+  tailscale:
+    image: tailscale/tailscale:latest
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?需要 Tailscale auth key}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_HOSTNAME: xunke-bff
+    volumes:
+      - ts_state:/var/lib/tailscale
+    cap_add: [NET_ADMIN, NET_RAW]
+    networks: [ts]
+
+volumes:
+  ts_state:
+
+networks:
+  ts:
