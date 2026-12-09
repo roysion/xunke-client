@@ -103,10 +103,13 @@ class ApiClient {
     return (body as Map).cast<String, dynamic>();
   }
 
-  /// 取某个教室当前直播的流地址。
-  Future<List<Map<String, dynamic>>> liveStream(String liveId, String schoolId) async {
-    final r = await get('edu-live/public/live/liveStream',
-        query: {'id': liveId, 'schoolId': schoolId});
+  /// 取某个教室当前直播的各路信号。
+  ///
+  /// 实测：`recordEquipment/stream` 用教室 id + schoolId=0（区域账号）；
+  /// 返回 12=教师画面、13=学生区、20=电脑画面，均为 HLS（带 ticket）。
+  Future<List<Map<String, dynamic>>> roomStreams(String equipmentId) async {
+    final r = await get('edu-live/protect/recordEquipment/stream',
+        query: {'recordEquipmentId': equipmentId, 'schoolId': '0'});
     if (r is Map && r['success'] == true && r['data'] is List) {
       return (r['data'] as List).cast<Map<String, dynamic>>();
     }
