@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import 'login_page.dart';
 import '../widgets/player_view.dart';
 import 'report_page.dart';
 
@@ -16,6 +17,14 @@ class RoomPage extends StatefulWidget {
 
   @override
   State<RoomPage> createState() => _RoomPageState();
+}
+
+class RoomOpenException implements Exception {
+  RoomOpenException(this.message, {this.needsRelogin = false});
+  final String message;
+  final bool needsRelogin;
+  @override
+  String toString() => needsRelogin ? 'RELOGIN:$message' : message;
 }
 
 class _RoomPageState extends State<RoomPage> {
@@ -51,7 +60,12 @@ class _RoomPageState extends State<RoomPage> {
         final attempts = ((opened['attempts'] as List?) ?? const [])
             .map((e) => '${e['step']}:${e['ok'] ? 'ok' : (e['msg'] ?? '')}')
             .join(' | ');
-        throw '无法取流（${opened['message'] ?? '未知'}）\n状态=${opened['status']} 已尝试启动=${opened['started']}\n$attempts';
+        throw RoomOpenException(
+          '无法取流（${opened['message'] ?? '未知'}）'
+          ' 状态=${opened['status']} 已尝试启动=${opened['started']} '
+          '$attempts',
+          needsRelogin: opened['relogin'] == true,
+        );
       }
       if (!mounted) return;
       setState(() {
@@ -114,8 +128,7 @@ class _RoomPageState extends State<RoomPage> {
             ),
           ),
           const SizedBox(height: 12),
-          if (_error != null)
-            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          _errorView(),
           if (streams.length > 1)
             Wrap(
               spacing: 8,
@@ -162,6 +175,26 @@ class _RoomPageState extends State<RoomPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _errorView() {
+    if (_error == null) return const SizedBox.shrink();
+    final needsRelogin = _error!.startsWith('RELOGIN:');
+    final text = needsRelogin ? _error!.substring(8) : _error!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(text, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 12)),
+        if (needsRelogin)
+          TextButton(
+            onPressed: () => Navigator.of(context).pushAndRemoveUntil(
+              MaterialPageRoute(builder: (_) => const LoginPage()),
+              (r) => false,
+            ),
+            child: const Text('会话已失效 → 重新登录'),
+          ),
+      ],
     );
   }
 
