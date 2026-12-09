@@ -18,6 +18,7 @@ class _RoomsPageState extends State<RoomsPage> {
   late List<Map<String, dynamic>> _relations;
   late Map<String, dynamic> _current;
   List<Map<String, dynamic>>? _rooms;
+  List<Map<String, dynamic>>? _schools;
   bool _loading = false;
   String? _error;
 
@@ -30,7 +31,33 @@ class _RoomsPageState extends State<RoomsPage> {
     _current = _relations.isNotEmpty
         ? _relations.first
         : {'schoolId': '0', 'schoolName': '全部学校'};
-    _load();
+    // 区域账号（schoolId=0）没有具体学校，必须先选学校才能列教室
+    if ((_current['schoolId']?.toString() ?? '0') == '0') {
+      _loadSchools();
+    } else {
+      _load();
+    }
+  }
+
+  Future<void> _loadSchools() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await api.schools();
+      if (!mounted) return;
+      setState(() {
+        _schools = list;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -58,7 +85,7 @@ class _RoomsPageState extends State<RoomsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_current['schoolName']?.toString() ?? '教室'),
+        title: Text(_schools != null ? '选择学校' : (_current['schoolName']?.toString() ?? '教室')),
         actions: [
           if (_relations.length > 1)
             PopupMenuButton<Map<String, dynamic>>(
@@ -90,8 +117,34 @@ class _RoomsPageState extends State<RoomsPage> {
     );
   }
 
+  Widget _schoolList() {
+    final list = _schools ?? const [];
+    if (list.isEmpty) return const Center(child: Text('没有可见学校'));
+    return ListView.separated(
+      itemCount: list.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (_, i) {
+        final s = list[i];
+        return ListTile(
+          leading: const Icon(Icons.school_outlined),
+          title: Text(s['name']?.toString() ?? ''),
+          subtitle: Text(s['fullTreeName']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () {
+            setState(() {
+              _current = {'schoolId': s['id'], 'schoolName': s['name']};
+              _schools = null;
+            });
+            _load();
+          },
+        );
+      },
+    );
+  }
+
   Widget _body() {
     if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_schools != null) return _schoolList();
     if (_error != null) {
       return Center(
         child: Padding(
