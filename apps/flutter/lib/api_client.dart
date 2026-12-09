@@ -10,16 +10,21 @@ import 'package:http/io_client.dart';
 ///
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
+/// 客户端版本（显示在登录页，便于确认装的是哪个包）。
+const String kAppVersion = '0.4.0';
+
 const String kAccessToken = String.fromEnvironment(
   'BFF_ACCESS_TOKEN',
   defaultValue: '56cd2b9cb19a83f52131bb1b7b6744a816a5ac5b',
 );
 class ApiClient {
-  ApiClient({required this.baseUrl, this.allowInsecureTls = true})
-      : _http = _buildHttpClient(allowInsecureTls);
+  ApiClient({required this.baseUrl, this.allowInsecureTls = true, String? accessToken})
+      : accessToken = (accessToken == null || accessToken.isEmpty) ? kAccessToken : accessToken,
+        _http = _buildHttpClient(allowInsecureTls);
 
   final String baseUrl;
   final bool allowInsecureTls;
+  final String accessToken;
   final http.Client _http;
 
   String? _session;
@@ -34,7 +39,7 @@ class ApiClient {
     return IOClient(inner);
   }
 
-  Map<String, String> get _common => {'X-Access-Token': kAccessToken};
+  Map<String, String> get _common => {'X-Access-Token': accessToken};
 
   Map<String, String> get _auth =>
       _session == null ? _common : {..._common, 'Authorization': 'Bearer $_session'};
@@ -59,6 +64,10 @@ class ApiClient {
     final res = await _http
         .get(Uri.parse('$baseUrl/auth/captcha?key=$captchaKey'), headers: _common)
         .timeout(const Duration(seconds: 20));
+    if (res.statusCode == 401) {
+      throw ApiException('访问口令不匹配（HTTP 401）。请安装 v$kAppVersion 及以上客户端，'
+          '或在「服务器设置 → 访问口令」中填写与服务端一致的口令。');
+    }
     if (res.statusCode != 200) {
       throw ApiException('取验证码失败：HTTP ${res.statusCode}');
     }
