@@ -76,6 +76,15 @@ function sendJson(res, code, obj) {
   res.end(body);
 }
 
+/** 校验会话；失败时已写入 401 响应。开发期可用 BFF_ALLOW_ANONYMOUS=1 关闭。 */
+function requireSession(req, res) {
+  if (process.env.BFF_ALLOW_ANONYMOUS === "1") return true;
+  const sid = sidFrom(req);
+  if (sid && sessions.has(sid)) return true;
+  sendJson(res, 401, { error: "会话无效或已过期" });
+  return false;
+}
+
 function sidFrom(req) {
   const auth = req.headers.authorization || "";
   const m = /^Bearer\s+(.+)$/i.exec(auth);
@@ -142,6 +151,7 @@ async function handle(req, res) {
 
   // ASR：接收 16k 单声道 WAV/PCM，返回带时间戳的片段
   if (p === "/asr/transcribe" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
     const buf = await readBody(req);
     if (!buf.length) return sendJson(res, 400, { error: "音频为空" });
     try {
@@ -178,6 +188,7 @@ async function handle(req, res) {
 
   // 课堂分析：转写 → 六维评分报告
   if (p === "/analysis/score" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
     const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
     let transcript = body.transcript;
     if (!transcript && body.sample) {
