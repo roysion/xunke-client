@@ -6,6 +6,7 @@ class AppState {
   static AppSettings settings = AppSettings(
     baseUrl: AppSettings.defaultBaseUrl,
     allowInsecureTls: true,
+    accessToken: '',
   );
 
   static late ApiClient api;
@@ -15,14 +16,27 @@ class AppState {
     api = ApiClient(
       baseUrl: settings.baseUrl,
       allowInsecureTls: settings.allowInsecureTls,
+      accessToken: settings.accessToken,
     );
   }
 
   /// 更新服务器地址后重建客户端（会话失效，需重新登录）。
-  static Future<void> updateServer({required String baseUrl, required bool insecure}) async {
-    settings = settings.copyWith(baseUrl: baseUrl, allowInsecureTls: insecure);
+  static Future<void> updateServer({
+    required String baseUrl,
+    required bool insecure,
+    String? accessToken,
+  }) async {
+    settings = settings.copyWith(
+      baseUrl: baseUrl,
+      allowInsecureTls: insecure,
+      accessToken: accessToken,
+    );
     await settings.save();
-    api = ApiClient(baseUrl: baseUrl, allowInsecureTls: insecure);
+    api = ApiClient(
+      baseUrl: baseUrl,
+      allowInsecureTls: settings.allowInsecureTls,
+      accessToken: settings.accessToken,
+    );
   }
 }
 
