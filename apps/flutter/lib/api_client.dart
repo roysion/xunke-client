@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.7.0';
+const String kAppVersion = '0.8.0';
 
 const String kAccessToken = String.fromEnvironment(
   'BFF_ACCESS_TOKEN',
@@ -195,6 +195,24 @@ class ApiClient {
       return (r['data'] as List).cast<Map<String, dynamic>>();
     }
     throw ApiException('获取学校列表失败');
+  }
+
+  /// 打开教室：查状态 → 必要时启动直播 → 取流（与移动端网页一致）。
+  Future<Map<String, dynamic>> openRoom(String equipmentId, {String schoolId = '0'}) async {
+    final res = await _http
+        .get(
+          Uri.parse('$baseUrl/rooms/open').replace(queryParameters: {
+            'id': equipmentId,
+            'schoolId': schoolId,
+          }),
+          headers: _auth,
+        )
+        .timeout(const Duration(seconds: 90));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '打开教室失败');
+    }
+    return (body as Map).cast<String, dynamic>();
   }
 
   /// 教室各路信号（12 教师 / 13 学生 / 20 电脑）。
