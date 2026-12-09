@@ -1,23 +1,55 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
-/// BFF 客户端：客户端只与自建 BFF 通信（HTTPS），
-/// 平台 token 与模型/ASR 密钥都留在服务端。
+/// BFF 客户端：客户端只与自建 BFF 通信（HTTPS）。
+///
+/// 服务器地址在运行时配置（见 `settings.dart`），支持开发期自签证书。
 class ApiClient {
-  ApiClient({required this.baseUrl});
+  ApiClient({required this.baseUrl, this.allowInsecureTls = true})
+      : _http = _buildHttpClient(allowInsecureTls);
 
-  final String baseUrl; // 例：https://bff.example.com:8443
+  final String baseUrl;
+  final bool allowInsecureTls;
+  final http.Client _http;
+
   String? _session;
+
+  static http.Client _buildHttpClient(bool allowInsecure) {
+    if (!allowInsecure) return http.Client();
+    final inner = HttpClient()
+      ..badCertificateCallback = ((cert, host, port) {
+        return true;
+      })
+      ..connectionTimeout = const Duration(seconds: 15);
+    return IOClient(inner);
+  }
 
   Map<String, String> get _auth =>
       _session == null ? {} : {'Authorization': 'Bearer $_session'};
 
   bool get isLoggedIn => _session != null;
 
-  /// 取验证码图片（返回字节 + captchaKey）。
+  void setSession(String sid) => _session = sid;
+
+  void clearSession() => _session = null;
+
+  /// 连通性检测：用于设置页的"测试连接"。
+  Future<String> ping() async {
+    final res = await _http
+        .get(Uri.parse('$baseUrl/healthz'))
+        .timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) throw ApiException('HTTP ${res.statusCode}');
+    final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    return '服务在线 · ASR=${body['asr']} · 引擎=${body['engine'] ?? '-'}';
+  }
+
   Future<(List<int>, String)> fetchCaptcha(String captchaKey) async {
-    final res = await http.get(Uri.parse('$baseUrl/auth/captcha?key=$captchaKey'));
+    final res = await _http
+        .get(Uri.parse('$baseUrl/auth/captcha?key=$captchaKey'))
+        .timeout(const Duration(seconds: 20));
     if (res.statusCode != 200) {
       throw ApiException('取验证码失败：HTTP ${res.statusCode}');
     }
@@ -25,23 +57,24 @@ class ApiClient {
     return (res.bodyBytes, key);
   }
 
-  /// 登录（BFF 内部完成 RSA 加密与三步换 token）。
   Future<Map<String, dynamic>> login({
     required String loginNo,
     required String password,
     required String captcha,
     required String captchaKey,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/auth/login'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'loginNo': loginNo,
-        'password': password,
-        'captcha': captcha,
-        'captchaKey': captchaKey,
-      }),
-    );
+    final res = await _http
+        .post(
+          Uri.parse('$baseUrl/auth/login'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'loginNo': loginNo,
+            'password': password,
+            'captcha': captcha,
+            'captchaKey': captchaKey,
+          }),
+        )
+        .timeout(const Duration(seconds: 60));
     final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
     if (res.statusCode != 200) {
       throw ApiException(body['error']?.toString() ?? '登录失败');
@@ -50,19 +83,20 @@ class ApiClient {
     return body;
   }
 
-  /// 通用代理调用：path 为平台接口路径，例如 edu-live/public/recordEquipment/page
   Future<dynamic> get(String path, {Map<String, String>? query}) async {
     final uri = Uri.parse('$baseUrl/api/$path').replace(queryParameters: query);
-    final res = await http.get(uri, headers: _auth);
+    final res = await _http.get(uri, headers: _auth).timeout(const Duration(seconds: 60));
     return _decode(res);
   }
 
   Future<dynamic> post(String path, Object body) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/api/$path'),
-      headers: {'Content-Type': 'application/json', ..._auth},
-      body: jsonEncode(body),
-    );
+    final res = await _http
+        .post(
+          Uri.parse('$baseUrl/api/$path'),
+          headers: {'Content-Type': 'application/json', ..._auth},
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 60));
     return _decode(res);
   }
 
@@ -73,23 +107,50 @@ class ApiClient {
     try {
       return jsonDecode(text);
     } catch (_) {
-      throw ApiException('响应解析失败：${text.substring(0, text.length ~/ 2)}');
+      throw ApiException('响应解析失败');
     }
   }
 
-  /// 教室列表（已验证可用，见 docs/07 §5.2）。
+  /// 教室列表（含 ifOnLive 直播标记）。
   Future<List<Map<String, dynamic>>> rooms(String schoolId) async {
     final r = await get('edu-live/public/recordEquipment/page',
-        query: {'schoolId': schoolId, 'pageNum': '1', 'pageSize': '50'});
+        query: {'schoolId': schoolId, 'pageNum': '1', 'pageSize': '100'});
     if (r is Map && r['success'] == true && r['data'] is List) {
       return (r['data'] as List).cast<Map<String, dynamic>>();
     }
     throw ApiException((r is Map ? r['message'] : null)?.toString() ?? '获取教室失败');
   }
 
-  /// 课堂分析：转写 → 六维评分报告。transcript 为空时用 BFF 样例。
+  /// 教室各路信号（12 教师 / 13 学生 / 20 电脑）。
+  Future<List<Map<String, dynamic>>> roomStreams(String equipmentId) async {
+    final r = await get('edu-live/protect/recordEquipment/stream',
+        query: {'recordEquipmentId': equipmentId, 'schoolId': '0'});
+    if (r is Map && r['success'] == true && r['data'] is List) {
+      return (r['data'] as List).cast<Map<String, dynamic>>();
+    }
+    throw ApiException((r is Map ? r['message'] : null)?.toString() ?? '获取直播流失败');
+  }
+
+  /// 信号质量分组（3/2/1/0 路正常）。
+  Future<List<Map<String, dynamic>>> roomQuality(String schoolId, {bool refresh = false}) async {
+    final res = await _http
+        .get(
+          Uri.parse('$baseUrl/rooms/quality').replace(queryParameters: {
+            'schoolId': schoolId,
+            if (refresh) 'refresh': '1',
+          }),
+          headers: _auth,
+        )
+        .timeout(const Duration(seconds: 180));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '探测失败');
+    }
+    return ((body as Map)['rooms'] as List).cast<Map<String, dynamic>>();
+  }
+
   Future<Map<String, dynamic>> scoreLesson(Map<String, dynamic>? transcript) async {
-    final res = await http
+    final res = await _http
         .post(
           Uri.parse('$baseUrl/analysis/score'),
           headers: {'Content-Type': 'application/json', ..._auth},
@@ -101,19 +162,6 @@ class ApiClient {
       throw ApiException((body as Map)['error']?.toString() ?? '分析失败');
     }
     return (body as Map).cast<String, dynamic>();
-  }
-
-  /// 取某个教室当前直播的各路信号。
-  ///
-  /// 实测：`recordEquipment/stream` 用教室 id + schoolId=0（区域账号）；
-  /// 返回 12=教师画面、13=学生区、20=电脑画面，均为 HLS（带 ticket）。
-  Future<List<Map<String, dynamic>>> roomStreams(String equipmentId) async {
-    final r = await get('edu-live/protect/recordEquipment/stream',
-        query: {'recordEquipmentId': equipmentId, 'schoolId': '0'});
-    if (r is Map && r['success'] == true && r['data'] is List) {
-      return (r['data'] as List).cast<Map<String, dynamic>>();
-    }
-    throw ApiException((r is Map ? r['message'] : null)?.toString() ?? '获取直播流失败');
   }
 }
 
