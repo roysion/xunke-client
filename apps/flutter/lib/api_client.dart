@@ -121,6 +121,16 @@ class ApiClient {
     throw ApiException((r is Map ? r['message'] : null)?.toString() ?? '获取教室失败');
   }
 
+  /// 学校列表（区域账号需要先选学校）。
+  Future<List<Map<String, dynamic>>> schools() async {
+    final r = await get('edu-basic/public/school/page',
+        query: {'pageNum': '1', 'pageSize': '200'});
+    if (r is Map && r['data'] is List) {
+      return (r['data'] as List).cast<Map<String, dynamic>>();
+    }
+    throw ApiException('获取学校列表失败');
+  }
+
   /// 教室各路信号（12 教师 / 13 学生 / 20 电脑）。
   Future<List<Map<String, dynamic>>> roomStreams(String equipmentId) async {
     final r = await get('edu-live/protect/recordEquipment/stream',
