@@ -77,6 +77,23 @@ function sendJson(res, code, obj) {
 }
 
 /** 校验会话；失败时已写入 401 响应。开发期可用 BFF_ALLOW_ANONYMOUS=1 关闭。 */
+// 登录限流：暴露公网后防止被刷验证码/撞库
+const loginAttempts = new Map(); // ip -> { count, resetAt }
+const LOGIN_WINDOW_MS = 5 * 60_000;
+const LOGIN_MAX = 20;
+
+function loginRateLimit(req) {
+  const ip = (req.socket && req.socket.remoteAddress) || "unknown";
+  const now = Date.now();
+  const rec = loginAttempts.get(ip);
+  if (!rec || now > rec.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    return true;
+  }
+  rec.count += 1;
+  return rec.count <= LOGIN_MAX;
+}
+
 function requireSession(req, res) {
   if (process.env.BFF_ALLOW_ANONYMOUS === "1") return true;
   const sid = sidFrom(req);
@@ -123,6 +140,9 @@ async function handle(req, res) {
   }
 
   if (p === "/auth/login" && req.method === "POST") {
+    if (!loginRateLimit(req)) {
+      return sendJson(res, 429, { error: "登录尝试过于频繁，请 5 分钟后再试" });
+    }
     const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
     const { loginNo, password, captcha, captchaKey, guestId } = body;
     if (!loginNo || !password || !captcha || !captchaKey) {
