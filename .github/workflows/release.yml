@@ -93,29 +93,13 @@ jobs:
           VERSION="${VERSION#v}"
           BUNDLE="apps/flutter/build/linux/x64/release/bundle"
           ROOT="pkg/deb"
-          rm -rf pkg && mkdir -p "$ROOT/DEBIAN" "$ROOT/opt/xunke-client" "$ROOT/usr/bin" "$ROOT/usr/share/applications"
+          rm -rf pkg
+          mkdir -p "$ROOT/DEBIAN" "$ROOT/opt/xunke-client" "$ROOT/usr/bin" "$ROOT/usr/share/applications"
           cp -r "$BUNDLE/." "$ROOT/opt/xunke-client/"
-          cat > "$ROOT/DEBIAN/control" <<EOF
-Package: xunke-client
-Version: $VERSION
-Section: education
-Priority: optional
-Architecture: amd64
-Depends: libgtk-3-0, libmpv2 | libmpv1, libblkid1, liblzma5
-Maintainer: xunke <dev@local>
-Description: 在线巡课客户端
- 多画面巡课、录制、转写与量表驱动 AI 分析。
-EOF
+          printf 'Package: xunke-client\nVersion: %s\nSection: education\nPriority: optional\nArchitecture: amd64\nDepends: libgtk-3-0, libmpv2 | libmpv1, libblkid1, liblzma5\nMaintainer: xunke <dev@local>\nDescription: Online class observation client\n 多画面巡课、录制、转写与量表驱动的 AI 分析。\n' "$VERSION" > "$ROOT/DEBIAN/control"
           printf '#!/bin/sh\nexec /opt/xunke-client/xunke_client "$@"\n' > "$ROOT/usr/bin/xunke-client"
           chmod +x "$ROOT/usr/bin/xunke-client"
-          cat > "$ROOT/usr/share/applications/xunke-client.desktop" <<EOF
-[Desktop Entry]
-Name=在线巡课
-Exec=/opt/xunke-client/xunke_client
-Type=Application
-Categories=Education;
-Terminal=false
-EOF
+          printf '[Desktop Entry]\nName=在线巡课\nExec=/opt/xunke-client/xunke_client\nType=Application\nCategories=Education;\nTerminal=false\n' > "$ROOT/usr/share/applications/xunke-client.desktop"
           dpkg-deb --build "$ROOT" xunke-client-linux-amd64.deb
       - uses: actions/upload-artifact@v4
         with:
