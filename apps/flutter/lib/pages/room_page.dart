@@ -4,10 +4,10 @@ import '../app_state.dart';
 import '../widgets/player_view.dart';
 import 'report_page.dart';
 
-/// 教室详情：取流地址 → 播放（占位）→ 录制（占位）→ AI 分析（占位）。
+/// 教室详情：按信号切换单路播放（一个解码器，省带宽），录制与 AI 分析入口。
 ///
-/// 播放器与录制将在后续接入 media_kit（libmpv）与 ffmpeg，
-/// 当前先把"取流"这条已验证的链路跑通并展示出来。
+/// 取流接口（实测）：`edu-live/protect/recordEquipment/stream`
+/// 参数 `recordEquipmentId`（教室 id）+ `schoolId=0`（区域账号）。
 class RoomPage extends StatefulWidget {
   const RoomPage({super.key, required this.room, required this.schoolId});
 
@@ -22,40 +22,32 @@ class _RoomPageState extends State<RoomPage> {
   List<Map<String, dynamic>>? _streams;
   bool _loading = false;
   String? _error;
-  String? _playingUrl;
+  int _selected = 0;
 
-  /// 优先 HLS（四端一致、支持 AES-128），其次 FLV。
-  String? _bestUrl(Map<String, dynamic> s) {
-    final hls = s['hls']?.toString();
-    final flv = s['flv']?.toString();
-    if (hls != null && hls.isNotEmpty) return hls;
-    if (flv != null && flv.isNotEmpty) return flv;
-    return null;
-  }
+  /// 信号编号 → 中文名（实测：12 教师/全景，13 学生区，20 电脑画面）
+  static const _labels = {12: '教师画面', 13: '学生区', 20: '电脑画面'};
 
-  String? get _liveId => widget.room['currentLiveId']?.toString();
+  String get _equipmentId => (widget.room['id'] ?? '').toString();
+  bool get _onLive => widget.room['ifOnLive'] == true;
 
   @override
   void initState() {
     super.initState();
-    if (_liveId != null) _load();
+    if (_onLive) _load();
   }
 
   Future<void> _load() async {
-    final liveId = _liveId;
-    if (liveId == null) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final s = await api.liveStream(liveId, widget.schoolId);
+      final s = await api.roomStreams(_equipmentId);
       if (!mounted) return;
       setState(() {
         _streams = s;
         _loading = false;
-        // 取到流即自动开播第一路，减少一次点击
-        if (s.isNotEmpty) _playingUrl = _bestUrl(s.first);
+        _selected = 0;
       });
     } catch (e) {
       if (!mounted) return;
@@ -66,11 +58,29 @@ class _RoomPageState extends State<RoomPage> {
     }
   }
 
+  String _label(Map<String, dynamic> s) {
+    final no = (s['streamNo'] as num?)?.toInt();
+    return _labels[no] ?? '信号 ${no ?? '?'}';
+  }
+
+  String? _url(Map<String, dynamic> s) {
+    final hls = s['hls']?.toString();
+    if (hls != null && hls.isNotEmpty) return hls;
+    final flv = s['flv']?.toString();
+    return (flv != null && flv.isNotEmpty) ? flv : null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final liveId = _liveId;
+    final streams = _streams ?? const <Map<String, dynamic>>[];
+    final current = streams.isNotEmpty && _selected < streams.length ? streams[_selected] : null;
+    final url = current == null ? null : _url(current);
+
     return Scaffold(
-      appBar: AppBar(title: Text(widget.room['name']?.toString() ?? '教室')),
+      appBar: AppBar(
+        title: Text(widget.room['name']?.toString() ?? '教室'),
+        actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh))],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -80,51 +90,40 @@ class _RoomPageState extends State<RoomPage> {
               borderRadius: BorderRadius.circular(12),
               child: Container(
                 color: Colors.black,
-                child: _playingUrl != null
-                    ? PlayerView(url: _playingUrl!, key: ValueKey(_playingUrl))
+                child: url != null
+                    ? PlayerView(url: url, key: ValueKey(url))
                     : Center(
                         child: _loading
                             ? const CircularProgressIndicator(color: Colors.white)
                             : Text(
-                                liveId == null ? '当前无直播（夜间或未开课）' : '点击「取流」加载画面',
+                                _onLive ? '点击刷新加载画面' : '当前未开播',
                                 style: const TextStyle(color: Colors.white70),
                               ),
                       ),
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           if (_error != null)
             Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          if (_streams != null && _streams!.isNotEmpty) ...[
-            Text('流地址（${_streams!.length} 路）',
-                style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 8),
-            ..._streams!.map(
-              (s) => Card(
-                child: ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.link),
-                  onTap: () {
-                    final u = _bestUrl(s);
-                    if (u != null) setState(() => _playingUrl = u);
-                  },
-                  title: Text('${s['name'] ?? s['streamNo'] ?? '流'}'),
-                  subtitle: Text(
-                    (s['hls'] ?? s['flv'] ?? '').toString(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
+          if (streams.length > 1)
+            Wrap(
+              spacing: 8,
+              children: List.generate(streams.length, (i) {
+                final s = streams[i];
+                return ChoiceChip(
+                  label: Text(_label(s)),
+                  selected: i == _selected,
+                  onSelected: (_) => setState(() => _selected = i),
+                );
+              }),
             ),
-          ],
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
           Row(
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: liveId == null ? null : _load,
+                  onPressed: _onLive ? _load : null,
                   icon: const Icon(Icons.play_arrow),
                   label: const Text('取流'),
                 ),
@@ -132,19 +131,14 @@ class _RoomPageState extends State<RoomPage> {
               const SizedBox(width: 12),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: null,
+                  onPressed: url == null ? null : () => _showRecordSheet(url),
                   icon: const Icon(Icons.fiber_manual_record),
                   label: const Text('录制'),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          const Text(
-            '录制：复用播放连接 + ffmpeg -c copy（已实测 30s→5MB，零转码）',
-            style: TextStyle(fontSize: 12, color: Colors.grey),
-          ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           Card(
             child: ListTile(
               leading: const Icon(Icons.insights_outlined),
@@ -157,6 +151,29 @@ class _RoomPageState extends State<RoomPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showRecordSheet(String url) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (_) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('录制', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            const Text('服务端录制（推荐）：复用拉流连接 + ffmpeg -c copy，零转码。'),
+            const SizedBox(height: 8),
+            SelectableText(url, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+            const SizedBox(height: 16),
+            const Text('说明：该流地址带 ticket，有效期约 1 小时，需先取流再录制。',
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
+          ],
+        ),
       ),
     );
   }
