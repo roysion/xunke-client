@@ -209,7 +209,26 @@ DeepSeek Key 已实测可用（服务端实际路由到 `deepseek-flash`）。�
 
 ## 9. 直播流实测（2026-12-09 08:20–08:30）
 
-### 9.1 如何找到"正在直播"的教室
+### 9.0 更正：classroom 页面的正确取流接口
+
+实测 patrol 应用的教室页（`#/classroom/<教室id>`）用的是：
+
+```
+GET edu-live/protect/recordEquipment/stream
+    ?recordEquipmentId=<教室id>&schoolId=0
+→ [{streamNo:12,hls:…},{streamNo:13,…},{streamNo:20,…}]
+```
+
+要点：
+
+- 参数是 `recordEquipmentId`，传 `id=` 会报「recordEquipmentId 参数不存在」；
+- **`schoolId` 必须传 `0`**：区域账号传具体学校 id 会被判「当前账号权限不足」；
+- 设备未开播时返回 `70004 设备不是直播状态`，可据此判断。
+
+`edu-live/public/live/liveStream`（按 liveId 取流）仍然可用，但只适用于「已排课并开播」的直播，
+教室页视角应当用 `recordEquipment/stream`。
+
+### 9.1 如何找到"正在直播"的教室（已废弃，保留备查）
 
 `edu-live/public/recordEquipment/page` 只返回 `id/name/ifOnLive`，**不含 currentLiveId**；
 `liveStream` 传设备 id 会报「直播不存在」。正确路径是查当天直播列表：
@@ -249,6 +268,21 @@ ffmpeg -t 240 -i <TP m3u8> -c copy lesson.mp4   → 240s / 84MB
 ```
 
 15 秒片段：TP 6.0MB、SP 8.5MB、PC 0.64MB（黑屏时极小）。
+
+### 9.3.1 全区扫描结果（2026-12-09 08:35）
+
+对全区 42 所学校、所有 `ifOnLive=true` 的教室逐个取流并抽帧测亮度（YAVG）：
+
+| 指标 | 数量 |
+|---|---|
+| 正在直播的教室 | **31** |
+| 三路信号齐全且画面正常 | **14** |
+| 电脑画面纯黑（YAVG=16） | 7 |
+| 电脑信号缺失（无 20 路） | 3 |
+| 取流失败 | 7 |
+
+**黑屏检测可用 `ffmpeg signalstats` 的 YAVG 判定**（阈值 20 左右），这是客户端必须做的兜底：
+否则督学会把"HDMI 没接"误判成"老师没放课件"。教室名里直接写 `hdmi口坏` 的就有 2 间。
 
 ### 9.4 一个真实问题：PC 画面可能是黑的
 
