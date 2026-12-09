@@ -36,12 +36,15 @@ async function call(client, path, params, schoolId, attempts) {
       r = { success: false, message: String(e.message || e) };
     }
     const n = Array.isArray(r.data) ? r.data.length : r.data ?? null;
+    const relogin = r.code === "-10000" || /登录凭证失效/.test(r.message || "");
     attempts.push({
       step: path.split("/").pop(),
       params: v,
       ok: r.success,
       n,
+      code: r.code ?? undefined,
       msg: r.success ? undefined : r.message,
+      relogin: relogin || undefined,
     });
     if (r.success) return r;
   }
@@ -80,13 +83,17 @@ export async function openRoom(client, { equipmentId, schoolId = "0" }) {
     }
   }
 
+  const needRelogin = attempts.some((a) => a.relogin);
   return {
     ok: false,
     started,
     status: status?.data ?? null,
     streams: [],
     attempts,
-    message:
+    relogin: needRelogin || undefined,
+    message: needRelogin
+      ? "登录凭证已失效，请重新登录后重试"
+      :
       status?.success && status.data === 0
         ? "设备离线（平台状态 0）"
         : "已尝试启动直播并取流，仍无画面",
