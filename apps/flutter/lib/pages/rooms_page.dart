@@ -114,7 +114,7 @@ class _RoomsPageState extends State<RoomsPage> {
           itemCount: rooms.length,
           itemBuilder: (_, i) {
             final room = rooms[i];
-            final live = room['currentLiveId'];
+            final live = room['ifOnLive'] == true;
             return Card(
               clipBehavior: Clip.antiAlias,
               child: InkWell(
@@ -134,16 +134,16 @@ class _RoomsPageState extends State<RoomsPage> {
                       Row(
                         children: [
                           Icon(
-                            live == null ? Icons.videocam_off_outlined : Icons.videocam,
+                            live ? Icons.videocam : Icons.videocam_off_outlined,
                             size: 18,
-                            color: live == null ? Colors.grey : Colors.green,
+                            color: live ? Colors.green : Colors.grey,
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            live == null ? '未开播' : '直播中',
+                            live ? '直播中' : '未开播',
                             style: TextStyle(
                               fontSize: 12,
-                              color: live == null ? Colors.grey : Colors.green,
+                              color: live ? Colors.green : Colors.grey,
                             ),
                           ),
                         ],
