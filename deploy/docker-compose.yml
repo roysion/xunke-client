@@ -1,0 +1,39 @@
+# 公网方案：Caddy 自动申请并续期 HTTPS 证书（需要域名解析到本机）
+services:
+  bff:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      PLATFORM_BASE: ${PLATFORM_BASE:-http://183.224.148.37:90}
+      DEEPSEEK_KEY: ${DEEPSEEK_KEY}
+      IFLYTEK_APPID: ${IFLYTEK_APPID}
+      IFLYTEK_APIKEY: ${IFLYTEK_APIKEY}
+      IFLYTEK_APISECRET: ${IFLYTEK_APISECRET}
+      BFF_PORT_HTTP: "8080"
+      BFF_ENABLE_HTTP: "1"
+      SCORE_BIN: /usr/local/bin/xunke-score
+    networks: [web]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [bff]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?请在 .env 里设置 DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [web]
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  web:
