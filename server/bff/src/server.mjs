@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { PlatformClient } from "./platform.mjs";
 import { transcribeFileChunked, mockTranscribe, asrConfigFromEnv } from "./iflytek.mjs";
 import { scoreLesson, engineAvailable } from "./analysis.mjs";
+import { roomQuality, clearQualityCache } from "./quality.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONF = path.join(HERE, "..", "conf");
@@ -198,6 +199,22 @@ async function handle(req, res) {
       return sendJson(res, 200, report);
     } catch (e) {
       return sendJson(res, 500, { error: String(e.message || e) });
+    }
+  }
+
+  // 教室信号质量：按 3/2/1/0 路正常分组
+  if (p === "/rooms/quality" && req.method === "GET") {
+    const sid = sidFrom(req);
+    const session = sid ? sessions.get(sid) : null;
+    if (!session) return sendJson(res, 401, { error: "会话无效或已过期" });
+    const schoolId = url.searchParams.get("schoolId");
+    if (!schoolId) return sendJson(res, 400, { error: "缺少 schoolId" });
+    try {
+      if (url.searchParams.get("refresh") === "1") clearQualityCache(schoolId);
+      const data = await roomQuality(session.client, schoolId);
+      return sendJson(res, 200, data);
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
 
