@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import 'login_page.dart';
 import 'quality_page.dart';
 import 'room_page.dart';
 
@@ -155,6 +156,14 @@ class _RoomsPageState extends State<RoomsPage> {
               FilledButton(
                 onPressed: () => _current == null ? _loadSchools() : _load(),
                 child: const Text('重试'),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (_) => const LoginPage()),
+                  (route) => false,
+                ),
+                child: const Text('重新登录'),
               ),
             ],
           ),
