@@ -25,6 +25,7 @@ class _RoomsPageState extends State<RoomsPage> {
   bool _loading = false;
   String? _error;
   bool _region = false; // 区域级账号，需要选校
+  bool _onlyLive = false;
 
   @override
   void initState() {
@@ -201,12 +202,32 @@ class _RoomsPageState extends State<RoomsPage> {
   }
 
   Widget _roomGrid() {
-    final rooms = _rooms ?? const [];
-    if (rooms.isEmpty) return const Center(child: Text('该学校暂无录播设备'));
+    final all = _rooms ?? const [];
+    final liveCount = all.where((r) => r['ifOnLive'] == true).length;
+    final rooms = _onlyLive ? all.where((r) => r['ifOnLive'] == true).toList() : all;
+    if (rooms.isEmpty) {
+      return Column(
+        children: [
+          _liveBar(all.length, liveCount),
+          Expanded(
+            child: Center(
+              child: Text(
+                _onlyLive ? '当前没有正在直播的教室' : '该学校暂无录播设备',
+                style: const TextStyle(color: Colors.grey),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return LayoutBuilder(
       builder: (context, c) {
         final cols = c.maxWidth > 1100 ? 4 : (c.maxWidth > 700 ? 3 : 2);
-        return GridView.builder(
+        return Column(
+          children: [
+            _liveBar(all.length, liveCount),
+            Expanded(
+              child: GridView.builder(
           padding: const EdgeInsets.all(12),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: cols,
@@ -261,8 +282,27 @@ class _RoomsPageState extends State<RoomsPage> {
               ),
             );
           },
+              ),
+            ),
+          ],
         );
       },
     );
   }
+
+  Widget _liveBar(int total, int live) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+        child: Row(
+          children: [
+            Text('共 $total 间 · 直播中 $live 间',
+                style: const TextStyle(fontSize: 12, color: Colors.grey)),
+            const Spacer(),
+            FilterChip(
+              label: const Text('只看直播中', style: TextStyle(fontSize: 12)),
+              selected: _onlyLive,
+              onSelected: (v) => setState(() => _onlyLive = v),
+            ),
+          ],
+        ),
+      );
 }
