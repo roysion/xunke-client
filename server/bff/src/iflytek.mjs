@@ -314,6 +314,81 @@ export function parseFileResult(orderResult) {
   return segments;
 }
 
+/** 给裸 PCM 套一个 16k/16bit/单声道 WAV 头。 */
+export function pcmToWav(pcm) {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0);
+  h.writeUInt32LE(36 + pcm.length, 4);
+  h.write("WAVE", 8);
+  h.write("fmt ", 12);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(16000, 24);
+  h.writeUInt32LE(32000, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write("data", 36);
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+/**
+ * 分块转写：课堂里"学生齐读 / 嘈杂"的片段会让整段识别失败（failType 6），
+ * 因此切成若干分钟块分别提交，失败块跳过并在结果中报告。
+ */
+export async function transcribeFileChunked({
+  buffer,
+  fileName = "lesson.wav",
+  chunkSec = 120,
+  concurrency = 2,
+  onProgress,
+  ...rest
+}) {
+  const pcm = stripWav(buffer);
+  const bytesPerSec = 32000;
+  const chunkBytes = chunkSec * bytesPerSec;
+  const chunks = [];
+  for (let off = 0; off < pcm.length; off += chunkBytes) {
+    chunks.push({ startBytes: off, data: pcm.subarray(off, Math.min(off + chunkBytes, pcm.length)) });
+  }
+
+  const results = new Array(chunks.length).fill(null);
+  const errors = new Array(chunks.length).fill(null);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < chunks.length) {
+      const i = cursor++;
+      const c = chunks[i];
+      try {
+        const segs = await transcribeFile({
+          ...rest,
+          buffer: pcmToWav(c.data),
+          fileName,
+          durationMs: Math.round((c.data.length / bytesPerSec) * 1000),
+          pollMs: 2000,
+        });
+        const offset = Math.round((c.startBytes / bytesPerSec) * 1000);
+        results[i] = segs.map((x) => ({ ...x, start_ms: x.start_ms + offset, end_ms: x.end_ms + offset }));
+      } catch (e) {
+        errors[i] = e.message;
+      }
+      onProgress?.(i, chunks.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, chunks.length) }, worker));
+
+  const segments = results.filter(Boolean).flat();
+  const failed = errors.filter(Boolean);
+  return {
+    segments,
+    chunks: chunks.length,
+    okChunks: results.filter(Boolean).length,
+    failedChunks: failed.length,
+    failedReasons: failed.slice(0, 3),
+  };
+}
+
 export function asrConfigFromEnv() {
   const appId = process.env.IFLYTEK_APPID;
   const apiKey = process.env.IFLYTEK_APIKEY;
