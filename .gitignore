@@ -27,3 +27,7 @@ server/bff/conf/dev-*.pem
 apps/flutter/.dart_tool/
 apps/flutter/build/
 apps/flutter/.flutter-plugins*
+
+# 部署密钥（含 DeepSeek/讯飞 key，绝不入库）
+deploy/.env
+deploy/tailscale/.env
