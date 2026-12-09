@@ -20,6 +20,7 @@ import { transcribeFileChunked, mockTranscribe, asrConfigFromEnv } from "./iflyt
 import { scoreLesson, engineAvailable } from "./analysis.mjs";
 import { roomQuality, clearQualityCache } from "./quality.mjs";
 import { homeSummary, clearSummaryCache } from "./summary.mjs";
+import { openRoom } from "./rooms.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONF = path.join(HERE, "..", "conf");
@@ -251,6 +252,23 @@ async function handle(req, res) {
       return sendJson(res, 200, report);
     } catch (e) {
       return sendJson(res, 500, { error: String(e.message || e) });
+    }
+  }
+
+  // 打开教室：查状态 → 必要时启动直播 → 取流（对齐移动端网页）
+  if (p === "/rooms/open" && req.method === "GET") {
+    const sid = sidFrom(req);
+    const session = sid ? sessions.get(sid) : null;
+    if (!session) return sendJson(res, 401, { error: "会话无效或已过期" });
+    const equipmentId = url.searchParams.get("id");
+    if (!equipmentId) return sendJson(res, 400, { error: "缺少 id" });
+    const schoolId = url.searchParams.get("schoolId") || "0";
+    try {
+      const r = await openRoom(session.client, { equipmentId, schoolId });
+      log(`开教室 ${equipmentId.slice(-6)} → ok=${r.ok} started=${r.started} status=${r.status}`);
+      return sendJson(res, 200, r);
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
 
