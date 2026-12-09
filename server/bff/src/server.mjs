@@ -193,14 +193,21 @@ async function handle(req, res) {
         return sendJson(res, 200, { provider: "mock", segments: mockTranscribe(), note: "未配置 IFLYTEK_* 环境变量，返回示例文本" });
       }
       const fileName = url.searchParams.get("fileName") || "lesson.wav";
+      // 允许客户端自带讯飞密钥（设置页配置），优先于服务端环境变量
+      const hAppId = req.headers["x-iflytek-appid"];
+      const hKey = req.headers["x-iflytek-apikey"];
+      const hSecret = req.headers["x-iflytek-apisecret"];
+      const creds = (hAppId && hKey && hSecret)
+        ? { appId: String(hAppId), apiKey: String(hKey), apiSecret: String(hSecret) }
+        : { appId: asr.appId, apiKey: asr.apiKey, apiSecret: asr.apiSecret };
       const chunkSec = Number(url.searchParams.get("chunkSec") || 120);
       const out = await transcribeFileChunked({
         buffer: buf,
         fileName,
         chunkSec,
-        appId: asr.appId,
-        apiKey: asr.apiKey,
-        apiSecret: asr.apiSecret,
+        appId: creds.appId,
+        apiKey: creds.apiKey,
+        apiSecret: creds.apiSecret,
       });
       log(`转写完成 ${out.segments.length} 句（${out.okChunks}/${out.chunks} 块成功）`);
       return sendJson(res, 200, { provider: "xfyun-file", ...out });
@@ -233,8 +240,8 @@ async function handle(req, res) {
     if (!transcript || !Array.isArray(transcript.segments) || transcript.segments.length === 0) {
       return sendJson(res, 400, { error: "缺少 transcript.segments（或传 sample:true）" });
     }
-    const key = process.env.DEEPSEEK_KEY;
-    if (!key) return sendJson(res, 503, { error: "未配置 DEEPSEEK_KEY" });
+    const key = String(req.headers["x-deepseek-key"] || process.env.DEEPSEEK_KEY || "");
+    if (!key) return sendJson(res, 503, { error: "未配置 DeepSeek Key（可在 App 设置里填写）" });
     if (!(await engineAvailable())) {
       return sendJson(res, 503, { error: "评分引擎不可用：未找到 xunke-score（构建 core/crates/score-cli）" });
     }
