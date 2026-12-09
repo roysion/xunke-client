@@ -22,6 +22,7 @@ class LiveCapturePage extends StatefulWidget {
 
 class _LiveCapturePageState extends State<LiveCapturePage> {
   static const _scoreEveryChunks = 5;
+  static const _autoRotateSeconds = 20; // 自动切片，形成近实时字幕
 
   final _recorder = AudioRecorder();
   final List<Map<String, dynamic>> _segments = [];
@@ -59,6 +60,10 @@ class _LiveCapturePageState extends State<LiveCapturePage> {
       });
       _timer = Timer.periodic(const Duration(seconds: 1), (t) {
         setState(() => _elapsed++);
+        // 每 20 秒自动切片上送，避免用户手动点"切一段"
+        if (_elapsed % _autoRotateSeconds == 0 && !_busy) {
+          _rotateChunk();
+        }
       });
     } catch (e) {
       setState(() {
@@ -166,6 +171,8 @@ class _LiveCapturePageState extends State<LiveCapturePage> {
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => ReportPage(
+            title: '现场听课 ${DateTime.now().month}/${DateTime.now().day} '
+                '${DateTime.now().hour.toString().padLeft(2, '0')}:${DateTime.now().minute.toString().padLeft(2, '0')}',
             transcript: {
               'meta': {'durationMs': _elapsed * 1000},
               'segments': _segments,
@@ -203,7 +210,7 @@ class _LiveCapturePageState extends State<LiveCapturePage> {
                       style: const TextStyle(fontSize: 44, fontWeight: FontWeight.bold, fontFeatures: [FontFeature.tabularFigures()])),
                   const SizedBox(height: 4),
                   Text(
-                    _recording ? '录音中 · 每 60 秒切片转写' : '未开始',
+                    _recording ? '录音中 · 每 20 秒自动切片转写' : '未开始',
                     style: TextStyle(color: _recording ? Colors.red : Colors.grey, fontSize: 12),
                   ),
                   const SizedBox(height: 16),
@@ -266,8 +273,8 @@ class _LiveCapturePageState extends State<LiveCapturePage> {
             child: Padding(
               padding: EdgeInsets.all(14),
               child: Text(
-                '说明：当前为「准实时」——每 60 秒切片转写，每约 5 分钟做一次量表评分，'
-                '结束后用全部转写做完整分析。真实时（秒级）需要流式 ASR 常驻连接，成本与稳定性代价较大，暂不做。',
+                '说明：每 20 秒自动切片转写（近实时字幕），每约 5 分钟做一次量表评分，'
+                '结束后用全部转写做完整分析。',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
             ),
