@@ -43,7 +43,16 @@ class _RoomPageState extends State<RoomPage> {
       _error = null;
     });
     try {
-      final s = await api.roomStreams(_equipmentId);
+      final opened = await api.openRoom(_equipmentId, schoolId: widget.schoolId);
+      final s = ((opened['streams'] as List?) ?? const [])
+          .map((e) => (e as Map).cast<String, dynamic>())
+          .toList();
+      if (s.isEmpty) {
+        final attempts = ((opened['attempts'] as List?) ?? const [])
+            .map((e) => '${e['step']}:${e['ok'] ? 'ok' : (e['msg'] ?? '')}')
+            .join(' | ');
+        throw '无法取流（${opened['message'] ?? '未知'}）\n状态=${opened['status']} 已尝试启动=${opened['started']}\n$attempts';
+      }
       if (!mounted) return;
       setState(() {
         _streams = s;
