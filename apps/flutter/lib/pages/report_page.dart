@@ -11,11 +11,20 @@ import '../report_store.dart';
 ///
 /// 计算成功后立即写入本地历史，避免"返回就丢"。
 class ReportPage extends StatefulWidget {
-  const ReportPage({super.key, this.transcript, this.title = '课堂分析', this.record});
+  const ReportPage({
+    super.key,
+    this.transcript,
+    this.title = '课堂分析',
+    this.record,
+    this.rubric,
+  });
 
   final Map<String, dynamic>? transcript;
   final String title;
   final ReportRecord? record;
+
+  /// 自定义量表（null = 服务端内置六维）
+  final Map<String, dynamic>? rubric;
 
   @override
   State<ReportPage> createState() => _ReportPageState();
@@ -48,7 +57,7 @@ class _ReportPageState extends State<ReportPage> {
       _error = null;
     });
     try {
-      final r = await api.scoreLesson(widget.transcript);
+      final r = await api.scoreLesson(widget.transcript, rubric: widget.rubric);
       if (!mounted) return;
       setState(() {
         _report = r;
