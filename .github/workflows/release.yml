@@ -173,4 +173,4 @@ jobs:
 
             > 麒麟 arm64（飞腾）需在 arm64 机器上单独构建，见 docs/09-发布说明.md。
             > 客户端默认连接 `https://127.0.0.1:8443`（自建 BFF），正式使用请用 `--dart-define=BFF_BASE=...` 重新构建。
-        files: artifacts/*
+          files: artifacts/*
