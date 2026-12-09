@@ -33,7 +33,8 @@ class _RoomPageState extends State<RoomPage> {
   @override
   void initState() {
     super.initState();
-    if (_onLive) _load();
+    // 即使标记未开播也尝试取流：平台 ifOnLive 存在滞后
+    _load();
   }
 
   Future<void> _load() async {
@@ -123,7 +124,7 @@ class _RoomPageState extends State<RoomPage> {
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: _onLive ? _load : null,
+                  onPressed: _load,
                   icon: const Icon(Icons.play_arrow),
                   label: const Text('取流'),
                 ),
