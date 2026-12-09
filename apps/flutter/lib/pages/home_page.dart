@@ -5,6 +5,7 @@ import '../api_client.dart';
 import 'login_page.dart';
 import 'live_capture_page.dart';
 import 'report_page.dart';
+import 'live_rooms_page.dart';
 import 'today_live_page.dart';
 import 'rooms_page.dart';
 import 'settings_page.dart';
@@ -126,10 +127,20 @@ class _HomePageState extends State<HomePage> {
         .toList();
   }
 
-  void _openLive({String title = '今日直播', bool onlyLive = false}) {
+  List<Map<String, dynamic>> get _liveRooms =>
+      (((_summary ?? const {})['liveRoomList'] as List?) ?? const [])
+          .map((e) => (e as Map).cast<String, dynamic>())
+          .toList();
+
+  void _openLive({String title = '今日直播', bool onlyLive = false, List<Map<String, dynamic>>? liveRooms}) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => TodayLivePage(items: _items, title: title, onlyLive: onlyLive),
+        builder: (_) => TodayLivePage(
+          items: _items,
+          title: title,
+          onlyLive: onlyLive,
+          liveRooms: liveRooms ?? const [],
+        ),
       ),
     );
   }
@@ -158,7 +169,7 @@ class _HomePageState extends State<HomePage> {
                     )),
             const SizedBox(width: 10),
             _statCard('今日场次', '$total', Icons.event_note_outlined, Colors.orange,
-                () => _openLive(title: '今日直播')),
+                () => _openLive(title: '今日直播', liveRooms: _liveRooms)),
           ],
         ),
         const SizedBox(height: 10),
@@ -168,7 +179,15 @@ class _HomePageState extends State<HomePage> {
                 () => _openLive(title: '进行中的直播', onlyLive: true)),
             const SizedBox(width: 10),
             _statCard('在播教室', '$liveRooms', Icons.videocam_outlined, Colors.purple,
-                () => _openLive(title: '在播教室', onlyLive: true)),
+                () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => LiveRoomsPage(
+                          rooms: (((_summary ?? const {})['liveRoomList'] as List?) ?? const [])
+                              .map((e) => (e as Map).cast<String, dynamic>())
+                              .toList(),
+                        ),
+                      ),
+                    )),
           ],
         ),
       ],
