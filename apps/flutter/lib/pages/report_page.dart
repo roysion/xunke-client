@@ -1,13 +1,21 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../report_store.dart';
 
-/// 课堂分析报告页：调用 BFF /analysis/score，渲染六维评分 + 证据锚点。
+/// 课堂分析报告页。
+///
+/// 两种进入方式：
+///   1) 传入 transcript → 现算；
+///   2) 传入已保存的 record → 直接展示（不重算、不联网）。
+///
+/// 计算成功后立即写入本地历史，避免"返回就丢"。
 class ReportPage extends StatefulWidget {
-  const ReportPage({super.key, this.transcript});
+  const ReportPage({super.key, this.transcript, this.title = '课堂分析', this.record});
 
-  /// 为空时使用 BFF 内置样例（演示用）。
   final Map<String, dynamic>? transcript;
+  final String title;
+  final ReportRecord? record;
 
   @override
   State<ReportPage> createState() => _ReportPageState();
@@ -15,13 +23,23 @@ class ReportPage extends StatefulWidget {
 
 class _ReportPageState extends State<ReportPage> {
   Map<String, dynamic>? _report;
-  bool _loading = true;
+  bool _loading = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _run();
+    if (widget.record != null) {
+      _report = {
+        'total': widget.record!.total,
+        'coverage': widget.record!.coverage,
+        'level': {'label': widget.record!.level},
+        'dimensions': widget.record!.dimensions,
+        'meta': const {},
+      };
+    } else {
+      _run();
+    }
   }
 
   Future<void> _run() async {
@@ -36,12 +54,36 @@ class _ReportPageState extends State<ReportPage> {
         _report = r;
         _loading = false;
       });
+      await _persist(r);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = e.toString();
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _persist(Map<String, dynamic> r) async {
+    try {
+      final now = DateTime.now();
+      await ReportStore.save(ReportRecord(
+        id: now.microsecondsSinceEpoch.toString(),
+        title: widget.title,
+        createdAt: now,
+        total: (r['total'] as num?)?.toDouble(),
+        coverage: (r['coverage'] as num?)?.toInt() ?? 0,
+        level: (r['level'] as Map?)?['label']?.toString(),
+        dimensions: (r['dimensions'] as List?) ?? const [],
+        transcript: widget.transcript,
+      ));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已保存到报告历史'), duration: Duration(seconds: 2)),
+        );
+      }
+    } catch (_) {
+      // 保存失败不影响查看
     }
   }
 
@@ -54,8 +96,11 @@ class _ReportPageState extends State<ReportPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('AI 分析报告'),
-        actions: [IconButton(onPressed: _loading ? null : _run, icon: const Icon(Icons.refresh))],
+        title: Text(widget.record == null ? 'AI 分析报告' : '历史报告'),
+        actions: [
+          if (widget.record == null)
+            IconButton(onPressed: _loading ? null : _run, icon: const Icon(Icons.refresh)),
+        ],
       ),
       body: _body(),
     );
@@ -200,6 +245,80 @@ class _ReportPageState extends State<ReportPage> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// 报告历史列表。
+class ReportHistoryPage extends StatefulWidget {
+  const ReportHistoryPage({super.key});
+
+  @override
+  State<ReportHistoryPage> createState() => _ReportHistoryPageState();
+}
+
+class _ReportHistoryPageState extends State<ReportHistoryPage> {
+  List<ReportRecord>? _list;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final l = await ReportStore.load();
+    if (!mounted) return;
+    setState(() => _list = l);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = _list;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('报告历史'),
+        actions: [
+          if (list != null && list.isNotEmpty)
+            IconButton(
+              tooltip: '清空',
+              onPressed: () async {
+                await ReportStore.clear();
+                _load();
+              },
+              icon: const Icon(Icons.delete_outline),
+            ),
+        ],
+      ),
+      body: list == null
+          ? const Center(child: CircularProgressIndicator())
+          : list.isEmpty
+              ? const Center(child: Text('还没有保存的报告', style: TextStyle(color: Colors.grey)))
+              : ListView.separated(
+                  itemCount: list.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final r = list[i];
+                    return ListTile(
+                      leading: CircleAvatar(
+                        radius: 20,
+                        child: Text(r.total == null ? '—' : r.total!.toStringAsFixed(0),
+                            style: const TextStyle(fontSize: 13)),
+                      ),
+                      title: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        '${r.createdAt.month}/${r.createdAt.day} '
+                        '${r.createdAt.hour.toString().padLeft(2, '0')}:${r.createdAt.minute.toString().padLeft(2, '0')}'
+                        ' · 覆盖率 ${r.coverage}% · ${r.level ?? '证据不足'}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => ReportPage(record: r, title: r.title)),
+                      ),
+                    );
+                  },
+                ),
     );
   }
 }
