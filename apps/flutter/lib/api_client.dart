@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.4.0';
+const String kAppVersion = '0.5.0';
 
 const String kAccessToken = String.fromEnvironment(
   'BFF_ACCESS_TOKEN',
@@ -152,6 +152,23 @@ class ApiClient {
     throw ApiException((r is Map ? r['message'] : null)?.toString() ?? '获取教室失败');
   }
 
+  /// 首页聚合：学校数、今日场次、在播教室数。
+  Future<Map<String, dynamic>> homeSummary({bool refresh = false}) async {
+    final res = await _http
+        .get(
+          Uri.parse('$baseUrl/home/summary').replace(queryParameters: {
+            if (refresh) 'refresh': '1',
+          }),
+          headers: _auth,
+        )
+        .timeout(const Duration(seconds: 120));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '获取首页数据失败');
+    }
+    return (body as Map).cast<String, dynamic>();
+  }
+
   /// 学校列表（区域账号需要先选学校）。
   Future<List<Map<String, dynamic>>> schools() async {
     final r = await get('edu-basic/public/school/page',
@@ -188,6 +205,22 @@ class ApiClient {
       throw ApiException((body as Map)['error']?.toString() ?? '探测失败');
     }
     return ((body as Map)['rooms'] as List).cast<Map<String, dynamic>>();
+  }
+
+  /// 上传音频做转写（服务端分块 + 失败块隔离）。
+  Future<Map<String, dynamic>> transcribe(List<int> audio, {String fileName = 'lesson.wav'}) async {
+    final res = await _http
+        .post(
+          Uri.parse('$baseUrl/asr/transcribe?fileName=$fileName'),
+          headers: {'Content-Type': 'audio/wav', ..._auth},
+          body: audio,
+        )
+        .timeout(const Duration(minutes: 10));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '转写失败');
+    }
+    return (body as Map).cast<String, dynamic>();
   }
 
   Future<Map<String, dynamic>> scoreLesson(Map<String, dynamic>? transcript) async {
