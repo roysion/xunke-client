@@ -1,0 +1,192 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布版本号（如 v0.1.0）'
+        required: true
+        default: 'v0.1.0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: '3.50.2'
+
+jobs:
+  windows:
+    name: windows exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - working-directory: apps/flutter
+        run: |
+          flutter pub get
+          flutter build windows --release
+      - name: package
+        shell: pwsh
+        run: |
+          $src = "apps/flutter/build/windows/x64/runner/Release"
+          Compress-Archive -Path "$src/*" -DestinationPath "xunke-client-windows-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win
+          path: xunke-client-windows-x64.zip
+          if-no-files-found: error
+
+  android:
+    name: android apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - working-directory: apps/flutter
+        run: |
+          flutter pub get
+          flutter build apk --release
+      - run: cp apps/flutter/build/app/outputs/flutter-apk/app-release.apk xunke-client-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: xunke-client-android.apk
+          if-no-files-found: error
+
+  linux:
+    name: linux deb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libblkid-dev liblzma-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - working-directory: apps/flutter
+        run: |
+          flutter pub get
+          flutter build linux --release
+      - name: package deb
+        run: |
+          set -e
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${VERSION#v}"
+          BUNDLE="apps/flutter/build/linux/x64/release/bundle"
+          ROOT="pkg/deb"
+          rm -rf pkg && mkdir -p "$ROOT/DEBIAN" "$ROOT/opt/xunke-client" "$ROOT/usr/bin" "$ROOT/usr/share/applications"
+          cp -r "$BUNDLE/." "$ROOT/opt/xunke-client/"
+          cat > "$ROOT/DEBIAN/control" <<EOF
+Package: xunke-client
+Version: $VERSION
+Section: education
+Priority: optional
+Architecture: amd64
+Depends: libgtk-3-0, libmpv2 | libmpv1, libblkid1, liblzma5
+Maintainer: xunke <dev@local>
+Description: 在线巡课客户端
+ 多画面巡课、录制、转写与量表驱动 AI 分析。
+EOF
+          printf '#!/bin/sh\nexec /opt/xunke-client/xunke_client "$@"\n' > "$ROOT/usr/bin/xunke-client"
+          chmod +x "$ROOT/usr/bin/xunke-client"
+          cat > "$ROOT/usr/share/applications/xunke-client.desktop" <<EOF
+[Desktop Entry]
+Name=在线巡课
+Exec=/opt/xunke-client/xunke_client
+Type=Application
+Categories=Education;
+Terminal=false
+EOF
+          dpkg-deb --build "$ROOT" xunke-client-linux-amd64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: xunke-client-linux-amd64.deb
+          if-no-files-found: error
+
+  ios:
+    name: ios unsigned ipa
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: build ios (no codesign)
+        continue-on-error: true
+        working-directory: apps/flutter
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+      - name: package unsigned ipa
+        if: always()
+        run: |
+          APP="apps/flutter/build/ios/iphoneos/Runner.app"
+          if [ -d "$APP" ]; then
+            rm -rf Payload && mkdir -p Payload
+            cp -R "$APP" Payload/
+            zip -qry xunke-client-ios-unsigned.ipa Payload
+            rm -rf Payload
+            echo "ipa built"
+          else
+            echo "iOS 构建失败：未生成 Runner.app（多为未配置签名或 Pod 依赖问题）" > ios-build-failed.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: |
+            xunke-client-ios-unsigned.ipa
+            ios-build-failed.txt
+          if-no-files-found: warn
+
+  publish:
+    name: publish release
+    needs: [windows, android, linux, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: '*'
+          merge-multiple: true
+      - run: ls -lh artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: 在线巡课客户端 ${{ github.event.inputs.tag || github.ref_name }}
+          prerelease: true
+          generate_release_notes: true
+          body: |
+            ## 安装说明
+
+            | 平台 | 文件 | 说明 |
+            |---|---|---|
+            | Windows 10/11 x64 | `xunke-client-windows-x64.zip` | 解压后运行 `xunke_client.exe` |
+            | Android 8.0+ | `xunke-client-android.apk` | 直接安装，需允许未知来源 |
+            | 麒麟 / Linux amd64 | `xunke-client-linux-amd64.deb` | `sudo dpkg -i`，需 `libmpv2` |
+            | iOS | `xunke-client-ios-unsigned.ipa` | **未签名**，需用 Sideloadly/AltStore 自签安装 |
+
+            > 麒麟 arm64（飞腾）需在 arm64 机器上单独构建，见 docs/09-发布说明.md。
+            > 客户端默认连接 `https://127.0.0.1:8443`（自建 BFF），正式使用请用 `--dart-define=BFF_BASE=...` 重新构建。
+        files: artifacts/*
