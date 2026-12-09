@@ -57,28 +57,32 @@ export async function homeSummary(client) {
     /* 平台偶发失败不影响其它数字 */
   }
 
-  // 扫描各校在播设备（并发 8）
+  // 扫描各校在播设备（并发 8），同时收集明细供"在播教室"列表使用
   let liveRooms = 0;
   let scanned = 0;
+  const rooms = [];
   try {
     const list = (await client.json("edu-basic/public/school/page?pageNum=1&pageSize=200"))?.data || [];
-    const counts = await pool(list, 8, async (s) => {
+    const per = await pool(list, 8, async (s) => {
       try {
         const r = await client.json(
           `edu-live/public/recordEquipment/page?schoolId=${s.id}&pageNum=1&pageSize=200`,
         );
-        return (r?.data || []).filter((x) => x.ifOnLive === true).length;
+        return (r?.data || [])
+          .filter((x) => x.ifOnLive === true)
+          .map((x) => ({ schoolId: s.id, school: s.name, equipmentId: x.id, room: x.name }));
       } catch {
-        return 0;
+        return [];
       }
     });
-    liveRooms = counts.reduce((a, b) => a + b, 0);
+    for (const arr of per) rooms.push(...arr);
+    liveRooms = rooms.length;
     scanned = list.length;
   } catch {
     /* ignore */
   }
 
-  const data = { schools, today, liveRooms, scannedSchools: scanned, generatedAt: Date.now() };
+  const data = { schools, today, liveRooms, liveRoomList: rooms, scannedSchools: scanned, generatedAt: Date.now() };
   cache = { at: Date.now(), data };
   return data;
 }
