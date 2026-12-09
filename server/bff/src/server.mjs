@@ -282,9 +282,14 @@ async function main() {
       log(`HTTPS 已启动  https://0.0.0.0:${PORT_HTTPS}  → 平台 ${PLATFORM_BASE}  ASR=${asr.provider}`);
     });
   }
-  http.createServer(handler).listen(PORT_HTTP, () => {
-    log(`HTTP  已启动  http://0.0.0.0:${PORT_HTTP}`);
-  });
+  // HTTP 仅用于本地调试：默认关闭，避免端口冲突与明文暴露
+  if (HTTP_ONLY || process.env.BFF_ENABLE_HTTP === "1") {
+    const httpServer = http.createServer(handler);
+    httpServer.on("error", (e) => log(`HTTP 监听失败（${e.code}），HTTPS 不受影响`));
+    httpServer.listen(PORT_HTTP, () => log(`HTTP  已启动  http://0.0.0.0:${PORT_HTTP}`));
+  } else {
+    log("HTTP 未启用（调试可设 BFF_ENABLE_HTTP=1）");
+  }
 }
 
 main();
