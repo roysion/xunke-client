@@ -11,16 +11,28 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.6.0';
+const String kAppVersion = '0.7.0';
 
 const String kAccessToken = String.fromEnvironment(
   'BFF_ACCESS_TOKEN',
   defaultValue: '56cd2b9cb19a83f52131bb1b7b6744a816a5ac5b',
 );
 class ApiClient {
-  ApiClient({required this.baseUrl, this.allowInsecureTls = true, String? accessToken})
-      : accessToken = (accessToken == null || accessToken.isEmpty) ? kAccessToken : accessToken,
+  ApiClient({
+    required this.baseUrl,
+    this.allowInsecureTls = true,
+    String? accessToken,
+    this.deepseekKey = '',
+    this.iflytekAppId = '',
+    this.iflytekApiKey = '',
+    this.iflytekApiSecret = '',
+  })  : accessToken = (accessToken == null || accessToken.isEmpty) ? kAccessToken : accessToken,
         _http = _buildHttpClient(allowInsecureTls);
+
+  final String deepseekKey;
+  final String iflytekAppId;
+  final String iflytekApiKey;
+  final String iflytekApiSecret;
 
   final String baseUrl;
   final bool allowInsecureTls;
@@ -39,7 +51,13 @@ class ApiClient {
     return IOClient(inner);
   }
 
-  Map<String, String> get _common => {'X-Access-Token': accessToken};
+  Map<String, String> get _common => {
+        'X-Access-Token': accessToken,
+        if (deepseekKey.isNotEmpty) 'X-DeepSeek-Key': deepseekKey,
+        if (iflytekAppId.isNotEmpty) 'X-IFlyTek-AppId': iflytekAppId,
+        if (iflytekApiKey.isNotEmpty) 'X-IFlyTek-ApiKey': iflytekApiKey,
+        if (iflytekApiSecret.isNotEmpty) 'X-IFlyTek-ApiSecret': iflytekApiSecret,
+      };
 
   Map<String, String> get _auth =>
       _session == null ? _common : {..._common, 'Authorization': 'Bearer $_session'};
