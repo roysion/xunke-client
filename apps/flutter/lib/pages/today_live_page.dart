@@ -1,14 +1,35 @@
 import 'package:flutter/material.dart';
 
+import 'room_page.dart';
 import 'rooms_page.dart';
 
 /// 今日直播列表（来自首页聚合）。
 class TodayLivePage extends StatelessWidget {
-  const TodayLivePage({super.key, required this.items, required this.title, this.onlyLive = false});
+  const TodayLivePage({
+    super.key,
+    required this.items,
+    required this.title,
+    this.onlyLive = false,
+    this.liveRooms = const [],
+  });
 
   final List<Map<String, dynamic>> items;
   final String title;
   final bool onlyLive;
+
+  /// 当前在播教室明细（用于点直播项直接进教室）
+  final List<Map<String, dynamic>> liveRooms;
+
+  /// 按教室名匹配在播设备，匹配上就直接进教室页
+  Map<String, dynamic>? _matchRoom(Map<String, dynamic> it) {
+    final name = it['room']?.toString();
+    for (final r in liveRooms) {
+      if (r['room']?.toString() == name && r['schoolId']?.toString() == it['schoolId']?.toString()) {
+        return r;
+      }
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,22 +59,36 @@ class TodayLivePage extends StatelessWidget {
                     it['stateText']?.toString() ?? '',
                     style: TextStyle(fontSize: 11, color: live ? Colors.green : Colors.grey),
                   ),
-                  onTap: it['schoolId'] == null
-                      ? null
-                      : () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => RoomsPage(
-                                user: {
-                                  'relations': [
-                                    {
-                                      'schoolId': it['schoolId'],
-                                      'schoolName': it['school'],
-                                    }
-                                  ],
-                                },
-                              ),
-                            ),
+                  onTap: () {
+                    final matched = _matchRoom(it);
+                    if (matched != null) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => RoomPage(
+                            room: {
+                              'id': matched['equipmentId'],
+                              'name': matched['room'],
+                              'ifOnLive': true,
+                            },
+                            schoolId: matched['schoolId']?.toString() ?? '0',
                           ),
+                        ),
+                      );
+                      return;
+                    }
+                    if (it['schoolId'] == null) return;
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => RoomsPage(
+                          user: {
+                            'relations': [
+                              {'schoolId': it['schoolId'], 'schoolName': it['school']},
+                            ],
+                          },
+                        ),
+                      ),
+                    );
+                  },
                 );
               },
             ),
