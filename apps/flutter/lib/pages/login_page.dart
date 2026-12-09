@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import 'rooms_page.dart';
+import 'settings_page.dart';
 
 /// 验证码结果（code + captchaKey）。
 class CaptchaAnswer {
@@ -77,6 +78,16 @@ class _LoginPageState extends State<LoginPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      tooltip: '服务器设置',
+                      icon: const Icon(Icons.settings_outlined),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const SettingsPage()),
+                      ),
+                    ),
+                  ),
                   const Icon(Icons.videocam_outlined, size: 56),
                   const SizedBox(height: 8),
                   Text(
@@ -110,7 +121,13 @@ class _LoginPageState extends State<LoginPage> {
                       style: TextStyle(color: Theme.of(context).colorScheme.error),
                     ),
                   ],
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 8),
+                  Text(
+                    '服务器：${AppState.settings.baseUrl}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 12),
                   FilledButton(
                     onPressed: _busy ? null : _login,
                     child: _busy
