@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../account_store.dart';
+import '../api_client.dart';
 import '../app_state.dart';
 import 'rooms_page.dart';
 import 'settings_page.dart';
@@ -24,13 +26,57 @@ class _LoginPageState extends State<LoginPage> {
   final _account = TextEditingController();
   final _password = TextEditingController();
   bool _busy = false;
+  bool _remember = true;
   String? _error;
+
+  List<SavedAccount> _saved = const [];
+  SavedAccount? _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    final saved = await AccountStore.load();
+    final remember = await AccountStore.rememberEnabled();
+    if (!mounted) return;
+    setState(() {
+      _saved = saved;
+      _remember = remember;
+      if (remember && saved.isNotEmpty) {
+        _selected = saved.first;
+        _account.text = saved.first.loginNo;
+        _password.text = saved.first.password;
+      }
+    });
+  }
 
   @override
   void dispose() {
     _account.dispose();
     _password.dispose();
     super.dispose();
+  }
+
+  void _pick(SavedAccount? a) {
+    setState(() {
+      _selected = a;
+      if (a != null) {
+        _account.text = a.loginNo;
+        _password.text = a.password;
+      }
+    });
+  }
+
+  void _addAccount() {
+    setState(() {
+      _selected = null;
+      _account.clear();
+      _password.clear();
+      _error = null;
+    });
   }
 
   Future<void> _login() async {
@@ -53,6 +99,13 @@ class _LoginPageState extends State<LoginPage> {
         captchaKey: answer.key,
       );
       final user = (res['user'] as Map).cast<String, dynamic>();
+      if (_remember) {
+        await AccountStore.save(SavedAccount(
+          loginNo: _account.text.trim(),
+          password: _password.text,
+          name: user['name']?.toString(),
+        ));
+      }
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => RoomsPage(user: user)),
@@ -90,12 +143,33 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                   const Icon(Icons.videocam_outlined, size: 56),
                   const SizedBox(height: 8),
-                  Text(
-                    '在线巡课',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 32),
+                  Text('在线巡课', textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.headlineSmall),
+                  const SizedBox(height: 24),
+
+                  if (_saved.isNotEmpty) ...[
+                    DropdownButtonFormField<SavedAccount>(
+                      initialValue: _selected,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: '已保存的账户',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.people_outline),
+                      ),
+                      items: _saved
+                          .map((a) => DropdownMenuItem(
+                                value: a,
+                                child: Text(
+                                  '${a.loginNo}${a.name != null ? '（${a.name}）' : ''}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ))
+                          .toList(),
+                      onChanged: _pick,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
                   TextField(
                     controller: _account,
                     keyboardType: TextInputType.phone,
@@ -114,19 +188,36 @@ class _LoginPageState extends State<LoginPage> {
                       border: OutlineInputBorder(),
                     ),
                   ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Switch(
+                            value: _remember,
+                            onChanged: (v) => setState(() => _remember = v),
+                          ),
+                          const Text('记住密码', style: TextStyle(fontSize: 13)),
+                        ],
+                      ),
+                      TextButton.icon(
+                        onPressed: _addAccount,
+                        icon: const Icon(Icons.person_add_alt, size: 18),
+                        label: const Text('添加账户'),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    '密码保存在本机（混淆存储），换人使用请先「添加账户」或关闭记住密码。',
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                  ),
+
                   if (_error != null) ...[
                     const SizedBox(height: 12),
-                    Text(
-                      _error!,
-                      style: TextStyle(color: Theme.of(context).colorScheme.error),
-                    ),
+                    Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                   ],
-                  const SizedBox(height: 8),
-                  Text(
-                    '服务器：${AppState.settings.baseUrl}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 11, color: Colors.grey),
-                  ),
+
                   const SizedBox(height: 12),
                   FilledButton(
                     onPressed: _busy ? null : _login,
@@ -137,6 +228,17 @@ class _LoginPageState extends State<LoginPage> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Text('登录'),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    '服务器：${AppState.settings.baseUrl}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                  Text(
+                    'v$kAppVersion',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
                   ),
                 ],
               ),
@@ -210,8 +312,8 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
             const SizedBox(height: 64, child: Center(child: CircularProgressIndicator()))
           else if (_error != null)
             SizedBox(
-              height: 64,
-              width: 260,
+              height: 120,
+              width: 280,
               child: Center(
                 child: Text(
                   _error!,
