@@ -1,11 +1,30 @@
 import 'api_client.dart';
+import 'settings.dart';
 
-/// BFF 地址：编译期注入，避免写死。
-///   flutter run --dart-define=BFF_BASE=https://10.0.0.2:8443
-const String kBffBase = String.fromEnvironment(
-  'BFF_BASE',
-  defaultValue: 'https://127.0.0.1:8443',
-);
+/// 全局状态（简化版；正式版换 Riverpod/Provider）。
+class AppState {
+  static AppSettings settings = AppSettings(
+    baseUrl: AppSettings.defaultBaseUrl,
+    allowInsecureTls: true,
+  );
 
-/// 全局客户端（简化版；正式版换 Riverpod/Provider 注入）。
-final ApiClient api = ApiClient(baseUrl: kBffBase);
+  static late ApiClient api;
+
+  static Future<void> init() async {
+    settings = await AppSettings.load();
+    api = ApiClient(
+      baseUrl: settings.baseUrl,
+      allowInsecureTls: settings.allowInsecureTls,
+    );
+  }
+
+  /// 更新服务器地址后重建客户端（会话失效，需重新登录）。
+  static Future<void> updateServer({required String baseUrl, required bool insecure}) async {
+    settings = settings.copyWith(baseUrl: baseUrl, allowInsecureTls: insecure);
+    await settings.save();
+    api = ApiClient(baseUrl: baseUrl, allowInsecureTls: insecure);
+  }
+}
+
+/// 兼容旧引用。
+ApiClient get api => AppState.api;
