@@ -4,7 +4,9 @@ import '../app_state.dart';
 import 'quality_page.dart';
 import 'room_page.dart';
 
-/// 教室列表：先把"学校 → 教室"链路打通，区域/楼栋/楼层后续补。
+/// 教室列表。
+///
+/// 区域账号（schoolId=0）必须先选学校——实测 `recordEquipment/page?schoolId=0` 返回空数组。
 class RoomsPage extends StatefulWidget {
   const RoomsPage({super.key, required this.user});
 
@@ -16,11 +18,12 @@ class RoomsPage extends StatefulWidget {
 
 class _RoomsPageState extends State<RoomsPage> {
   late List<Map<String, dynamic>> _relations;
-  late Map<String, dynamic> _current;
+  Map<String, dynamic>? _current; // 已选学校
+  List<Map<String, dynamic>>? _schools; // 学校列表（null = 不在选校态）
   List<Map<String, dynamic>>? _rooms;
-  List<Map<String, dynamic>>? _schools;
   bool _loading = false;
   String? _error;
+  bool _region = false; // 区域级账号，需要选校
 
   @override
   void initState() {
@@ -28,13 +31,13 @@ class _RoomsPageState extends State<RoomsPage> {
     _relations = ((widget.user['relations'] as List?) ?? [])
         .map((e) => (e as Map).cast<String, dynamic>())
         .toList();
-    _current = _relations.isNotEmpty
-        ? _relations.first
-        : {'schoolId': '0', 'schoolName': '全部学校'};
-    // 区域账号（schoolId=0）没有具体学校，必须先选学校才能列教室
-    if ((_current['schoolId']?.toString() ?? '0') == '0') {
+    final first = _relations.isNotEmpty ? _relations.first : null;
+    final sid = first?['schoolId']?.toString() ?? '0';
+    _region = sid == '0';
+    if (_region) {
       _loadSchools();
     } else {
+      _current = first;
       _load();
     }
   }
@@ -43,6 +46,7 @@ class _RoomsPageState extends State<RoomsPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _schools = null;
     });
     try {
       final list = await api.schools();
@@ -61,12 +65,14 @@ class _RoomsPageState extends State<RoomsPage> {
   }
 
   Future<void> _load() async {
+    final sid = _current?['schoolId']?.toString();
+    if (sid == null) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final list = await api.rooms(_current['schoolId'] as String);
+      final list = await api.rooms(sid);
       if (!mounted) return;
       setState(() {
         _rooms = list;
@@ -81,41 +87,79 @@ class _RoomsPageState extends State<RoomsPage> {
     }
   }
 
+  void _backToSchools() {
+    setState(() {
+      _rooms = null;
+      _current = null;
+    });
+    _loadSchools();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final inPicker = _schools != null || _current == null;
     return Scaffold(
       appBar: AppBar(
-        title: Text(_schools != null ? '选择学校' : (_current['schoolName']?.toString() ?? '教室')),
+        title: Text(inPicker ? '选择学校' : (_current?['schoolName']?.toString() ?? '教室')),
+        leading: (!inPicker && _region)
+            ? IconButton(
+                tooltip: '返回学校列表',
+                icon: const Icon(Icons.arrow_back),
+                onPressed: _backToSchools,
+              )
+            : null,
         actions: [
-          if (_relations.length > 1)
-            PopupMenuButton<Map<String, dynamic>>(
+          if (!inPicker && _region)
+            IconButton(
+              tooltip: '切换学校',
+              onPressed: _backToSchools,
               icon: const Icon(Icons.swap_horiz),
-              onSelected: (r) {
-                setState(() => _current = r);
-                _load();
-              },
-              itemBuilder: (_) => _relations
-                  .map((r) => PopupMenuItem(value: r, child: Text(r['schoolName']?.toString() ?? '')))
-                  .toList(),
             ),
-          IconButton(
-            tooltip: '按信号分组',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => QualityPage(
-                  schoolId: _current['schoolId'] as String,
-                  schoolName: _current['schoolName']?.toString() ?? '学校',
+          if (!inPicker)
+            IconButton(
+              tooltip: '按信号分组',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => QualityPage(
+                    schoolId: (_current?['schoolId'] ?? '').toString(),
+                    schoolName: _current?['schoolName']?.toString() ?? '学校',
+                  ),
                 ),
               ),
+              icon: const Icon(Icons.grid_view_rounded),
             ),
-            icon: const Icon(Icons.grid_view_rounded),
-          ),
-          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+          if (!inPicker) IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
         ],
       ),
-      body: _body(),
+      body: _body(inPicker),
     );
   }
+
+  Widget _body(bool inPicker) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) return _errorView();
+    if (inPicker) return _schoolList();
+    return _roomGrid();
+  }
+
+  Widget _errorView() => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
+              const SizedBox(height: 8),
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => _current == null ? _loadSchools() : _load(),
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      );
 
   Widget _schoolList() {
     final list = _schools ?? const [];
@@ -128,12 +172,17 @@ class _RoomsPageState extends State<RoomsPage> {
         return ListTile(
           leading: const Icon(Icons.school_outlined),
           title: Text(s['name']?.toString() ?? ''),
-          subtitle: Text(s['fullTreeName']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            s['fullTreeName']?.toString() ?? '',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           trailing: const Icon(Icons.chevron_right),
           onTap: () {
             setState(() {
               _current = {'schoolId': s['id'], 'schoolName': s['name']};
               _schools = null;
+              _rooms = null;
             });
             _load();
           },
@@ -142,30 +191,9 @@ class _RoomsPageState extends State<RoomsPage> {
     );
   }
 
-  Widget _body() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_schools != null) return _schoolList();
-    if (_error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
-              const SizedBox(height: 8),
-              Text(_error!, textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              FilledButton(onPressed: _load, child: const Text('重试')),
-            ],
-          ),
-        ),
-      );
-    }
+  Widget _roomGrid() {
     final rooms = _rooms ?? const [];
-    if (rooms.isEmpty) {
-      return const Center(child: Text('该学校暂无录播设备'));
-    }
+    if (rooms.isEmpty) return const Center(child: Text('该学校暂无录播设备'));
     return LayoutBuilder(
       builder: (context, c) {
         final cols = c.maxWidth > 1100 ? 4 : (c.maxWidth > 700 ? 3 : 2);
@@ -188,7 +216,7 @@ class _RoomsPageState extends State<RoomsPage> {
                   MaterialPageRoute(
                     builder: (_) => RoomPage(
                       room: room,
-                      schoolId: _current['schoolId'] as String,
+                      schoolId: (_current?['schoolId'] ?? '').toString(),
                     ),
                   ),
                 ),
@@ -207,10 +235,7 @@ class _RoomsPageState extends State<RoomsPage> {
                           const SizedBox(width: 6),
                           Text(
                             live ? '直播中' : '未开播',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: live ? Colors.green : Colors.grey,
-                            ),
+                            style: TextStyle(fontSize: 12, color: live ? Colors.green : Colors.grey),
                           ),
                         ],
                       ),
