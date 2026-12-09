@@ -67,7 +67,7 @@ export async function roomQuality(client, schoolId) {
     let streams = [];
     try {
       const s = await client.json(
-        `edu-live/protect/recordEquipment/stream?recordEquipmentId=${room.id}&schoolId=0`,
+        `edu-live/protect/recordEquipment/stream?recordEquipmentId=${room.id}&schoolId=0&targetSchoolId=${schoolId}`,
       );
       streams = s.data || [];
     } catch {
