@@ -21,6 +21,7 @@ import { scoreLesson, engineAvailable } from "./analysis.mjs";
 import { roomQuality, clearQualityCache } from "./quality.mjs";
 import { homeSummary, clearSummaryCache } from "./summary.mjs";
 import { openRoom } from "./rooms.mjs";
+import { startRecord, stopRecord, listRecords } from "./record.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONF = path.join(HERE, "..", "conf");
@@ -247,12 +248,35 @@ async function handle(req, res) {
       return sendJson(res, 503, { error: "评分引擎不可用：未找到 xunke-score（构建 core/crates/score-cli）" });
     }
     try {
-      const report = await scoreLesson(transcript, key);
+      const report = await scoreLesson(transcript, key, body.rubric);
       log(`分析完成 total=${report.total} coverage=${report.coverage} ${report.meta?.elapsedMs}ms tokens=${report.meta?.tokens}`);
       return sendJson(res, 200, report);
     } catch (e) {
       return sendJson(res, 500, { error: String(e.message || e) });
     }
+  }
+
+  // 录制：开始 / 停止 / 列表
+  if (p === "/record/start" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    if (!body.url) return sendJson(res, 400, { error: "缺少 url" });
+    try {
+      const r = startRecord({ url: body.url, name: body.name, maxSeconds: body.maxSeconds });
+      log(`开始录制 ${r.id} → ${r.file}`);
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e) {
+      return sendJson(res, 500, { error: String(e.message || e) });
+    }
+  }
+  if (p === "/record/stop" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    return sendJson(res, 200, stopRecord(body.id));
+  }
+  if (p === "/record/list" && req.method === "GET") {
+    if (!requireSession(req, res)) return;
+    return sendJson(res, 200, { items: listRecords() });
   }
 
   // 打开教室：查状态 → 必要时启动直播 → 取流（对齐移动端网页）
