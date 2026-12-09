@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_state.dart';
 import 'login_page.dart';
@@ -87,12 +88,17 @@ class _RoomPageState extends State<RoomPage> {
     return _labels[no] ?? '信号 ${no ?? '?'}';
   }
 
-  String? _url(Map<String, dynamic> s) {
-    final hls = s['hls']?.toString();
-    if (hls != null && hls.isNotEmpty) return hls;
-    final flv = s['flv']?.toString();
-    return (flv != null && flv.isNotEmpty) ? flv : null;
+  String? _hls(Map<String, dynamic> s) {
+    final v = s['hls']?.toString();
+    return (v != null && v.isNotEmpty) ? v : null;
   }
+
+  String? _flv(Map<String, dynamic> s) {
+    final v = s['flv']?.toString();
+    return (v != null && v.isNotEmpty) ? v : null;
+  }
+
+  String? _url(Map<String, dynamic> s) => _hls(s) ?? _flv(s);
 
   @override
   Widget build(BuildContext context) {
@@ -115,7 +121,11 @@ class _RoomPageState extends State<RoomPage> {
               child: Container(
                 color: Colors.black,
                 child: url != null
-                    ? PlayerView(url: url, key: ValueKey(url))
+                    ? PlayerView(
+                        url: url,
+                        fallbackUrl: current == null ? null : _flv(current),
+                        key: ValueKey(url),
+                      )
                     : Center(
                         child: _loading
                             ? const CircularProgressIndicator(color: Colors.white)
@@ -129,6 +139,20 @@ class _RoomPageState extends State<RoomPage> {
           ),
           const SizedBox(height: 12),
           _errorView(),
+          if (url != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: url));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('流地址已复制，可粘到 Safari 验证')),
+                  );
+                },
+                icon: const Icon(Icons.copy, size: 16),
+                label: const Text('复制流地址', style: TextStyle(fontSize: 12)),
+              ),
+            ),
           if (streams.length > 1)
             Wrap(
               spacing: 8,
