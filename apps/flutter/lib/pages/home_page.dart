@@ -4,6 +4,7 @@ import '../app_state.dart';
 import '../api_client.dart';
 import 'login_page.dart';
 import 'live_capture_page.dart';
+import 'report_page.dart';
 import 'rooms_page.dart';
 import 'settings_page.dart';
 
@@ -188,10 +189,19 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 10),
           _actionCard(
             '现场听课',
-            '手机麦克风录制 → 实时转写 → 量表分析',
+            '麦克风录制 → 准实时转写 → 量表分析',
             Icons.mic_none,
             () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const LiveCapturePage()),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _actionCard(
+            '报告历史',
+            '查看已保存的分析报告',
+            Icons.history,
+            () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ReportHistoryPage()),
             ),
           ),
         ],
