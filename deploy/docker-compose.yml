@@ -14,6 +14,7 @@ services:
       BFF_PORT_HTTP: "8080"
       BFF_ENABLE_HTTP: "1"
       SCORE_BIN: /usr/local/bin/xunke-score
+      BFF_ACCESS_TOKEN: ${BFF_ACCESS_TOKEN:?请在 .env 里设置访问口令}
     networks: [web]
 
   caddy:
