@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import 'login_page.dart';
 import 'room_page.dart';
 
 /// 按"几路画面正常"分组听课：3 / 2 / 1 / 0。
@@ -82,6 +83,14 @@ class _QualityPageState extends State<QualityPage> {
                 Text(_error!, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 FilledButton(onPressed: _load, child: const Text('重试')),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pushAndRemoveUntil(
+                    MaterialPageRoute(builder: (_) => const LoginPage()),
+                    (route) => false,
+                  ),
+                  child: const Text('重新登录'),
+                ),
               ],
             ),
           ),
