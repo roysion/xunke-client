@@ -160,8 +160,15 @@ export class PlatformClient {
     return this.token;
   }
 
-  /** 带自动续期的请求：401 / 凭证失效时刷新一次并重试。 */
+  /** 带自动续期的请求：临近过期先续，401 / 凭证失效时刷新一次并重试。 */
   async withAuth(path, opts = {}) {
+    if (this.token && this.isExpiring(180_000)) {
+      try {
+        await this.refresh();
+      } catch {
+        // 续期失败就走原逻辑，让上层抛 401
+      }
+    }
     let res = await this.raw(path, opts);
     if (res.status === 401) return this._retryAfterRefresh(path, opts);
     const clone = res.clone();
@@ -172,6 +179,12 @@ export class PlatformClient {
     } catch {
       return res;
     }
+  }
+
+  /** 平台响应是否表示"需要重新登录"（区别于权限不足）。 */
+  static needsRelogin(body) {
+    if (!body) return false;
+    return body.code === "-10000" || /登录凭证失效|请重新登录/.test(body.message || "");
   }
 
   async _retryAfterRefresh(path, opts) {
