@@ -29,6 +29,8 @@ const PLATFORM_BASE = process.env.PLATFORM_BASE ?? "http://183.224.148.37:90";
 const HTTP_ONLY = process.env.BFF_HTTP_ONLY === "1";
 const MAX_BODY = 64 * 1024 * 1024;
 
+const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
+
 const sessions = new Map(); // sid -> { client, createdAt }
 const asr = asrConfigFromEnv();
 
@@ -44,12 +46,18 @@ function ensureCert() {
   if (fs.existsSync(keyPath) && fs.existsSync(crtPath)) return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(crtPath) };
 
   fs.mkdirSync(CONF, { recursive: true });
-  log("生成自签证书（仅开发用；生产请用正式证书）");
+  const cn = process.env.BFF_CERT_CN || "xunke-bff.local";
+  const extra = (process.env.BFF_CERT_SAN || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const san = ["DNS:localhost", `DNS:${cn}`, "IP:127.0.0.1", ...extra].join(",");
+  log(`生成自签证书（SAN=${san}）`);
   execFileSync("openssl", [
     "req", "-x509", "-newkey", "rsa:2048", "-nodes",
     "-keyout", keyPath, "-out", crtPath,
-    "-days", "825", "-subj", "/CN=xunke-bff.local",
-    "-addext", "subjectAltName=DNS:localhost,DNS:xunke-bff.local,IP:127.0.0.1",
+    "-days", "825", "-subj", `/CN=${cn}`,
+    "-addext", `subjectAltName=${san}`,
   ], { stdio: "ignore" });
   return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(crtPath) };
 }
@@ -124,6 +132,11 @@ async function handle(req, res) {
       seeded: sessions.has("dev-session"),
       uptime_s: Math.round(process.uptime()),
     });
+  }
+
+  // 访问口令：除健康检查外一律校验（口令内置在客户端，挡住公网扫描与陌生调用）
+  if (ACCESS_TOKEN && req.headers["x-access-token"] !== ACCESS_TOKEN) {
+    return sendJson(res, 401, { error: "访问口令无效" });
   }
 
   // 取验证码（透传图片 + 返回 captchaKey，客户端决定何时刷新）
