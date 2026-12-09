@@ -1,0 +1,8 @@
+{$DOMAIN} {
+	encode gzip
+	# 交给 BFF；请求体上限放宽到 200MB（课堂录音上传）
+	request_body {
+		max_size 200MB
+	}
+	reverse_proxy bff:8080
+}
