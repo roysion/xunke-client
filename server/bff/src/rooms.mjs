@@ -1,67 +1,81 @@
 // 教室开流：对齐移动端网页的真实流程。
 //
-// 实测结论（读 mobile.html 的 JS）：
-//   1) 先查设备状态 queryStatusF：0=离线, 1=已开播, 其他=待启动
-//   2) 未开播则调 startLiveF 主动启动推流（网页端因此"大部分教室都能打开"）
-//   3) 再取流：优先 streamF，其次 stream(recordEquipmentId)，最后 liveStream
+// 关键发现（读 mobile.html JS + 客户端诊断）：
+//   1) 区域账号必须同时带 `targetSchoolId`（要看的学校）与 `schoolId`（令牌作用域，通常 0），
+//      只带 schoolId 会被判「当前账号权限不足」。
+//   2) 设备没在推流时，网页端会调 startLiveF 主动启动推流，再取流。
 //
-// 我们之前只做了第 3 步，所以未开播的教室全部失败。
+// 因此这里对每个调用做参数矩阵重试，并把每次结果记入 attempts，方便客户端排错。
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function tryJson(client, path, params) {
-  const qs = new URLSearchParams(params).toString();
-  try {
-    return await client.json(`${path}?${qs}`);
-  } catch (e) {
-    return { success: false, message: String(e.message || e) };
+function variants(schoolId) {
+  const list = [
+    { schoolId: "0", targetSchoolId: schoolId },
+    { schoolId: "0" },
+    { schoolId },
+    { schoolId, targetSchoolId: schoolId },
+  ];
+  // 去重（schoolId 可能就是 0）
+  const seen = new Set();
+  return list.filter((v) => {
+    const k = JSON.stringify(v);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+async function call(client, path, params, schoolId, attempts) {
+  for (const v of variants(schoolId)) {
+    const qs = new URLSearchParams({ ...params, ...v }).toString();
+    let r;
+    try {
+      r = await client.json(`${path}?${qs}`);
+    } catch (e) {
+      r = { success: false, message: String(e.message || e) };
+    }
+    const n = Array.isArray(r.data) ? r.data.length : r.data ?? null;
+    attempts.push({
+      step: path.split("/").pop(),
+      params: v,
+      ok: r.success,
+      n,
+      msg: r.success ? undefined : r.message,
+    });
+    if (r.success) return r;
   }
+  return { success: false, message: "所有参数组合均失败" };
 }
 
 export async function openRoom(client, { equipmentId, schoolId = "0" }) {
   const attempts = [];
-  let status = await tryJson(client, "edu-live/protect/recordEquipment/queryStatusF", {
-    id: equipmentId,
-    schoolId,
-  });
-  attempts.push({ step: "queryStatusF", ok: status.success, state: status.data, msg: status.message });
+  let status = await call(client, "edu-live/protect/recordEquipment/queryStatusF", { id: equipmentId }, schoolId, attempts);
 
   let started = false;
-  // 0 = 设备离线，不必启动；其余非 1 的尝试启动
   if (!status.success || status.data !== 1) {
-    const s = await tryJson(client, "edu-live/protect/recordEquipment/startLiveF", {
-      id: equipmentId,
-      schoolId,
-    });
-    attempts.push({ step: "startLiveF", ok: s.success, msg: s.message });
+    const s = await call(client, "edu-live/protect/recordEquipment/startLiveF", { id: equipmentId }, schoolId, attempts);
     started = !!s.success;
     if (started) {
       for (let i = 0; i < 6; i++) {
         await sleep(1200);
-        const st = await tryJson(client, "edu-live/protect/recordEquipment/queryStatusF", {
-          id: equipmentId,
-          schoolId,
-        });
+        const st = await call(client, "edu-live/protect/recordEquipment/queryStatusF", { id: equipmentId }, schoolId, attempts);
         if (st.success && st.data === 1) {
           status = st;
-          attempts.push({ step: "poll", ok: true, after_s: (i + 1) * 1.2 });
           break;
         }
       }
     }
   }
 
-  const candidates = [
-    ["edu-live/protect/recordEquipment/streamF", { id: equipmentId, schoolId }],
-    ["edu-live/protect/recordEquipment/stream", { recordEquipmentId: equipmentId, schoolId }],
-    ["edu-live/protect/live/liveStream", { id: equipmentId, schoolId }],
+  const streamPaths = [
+    ["edu-live/protect/recordEquipment/streamF", { id: equipmentId }],
+    ["edu-live/protect/recordEquipment/stream", { recordEquipmentId: equipmentId }],
+    ["edu-live/protect/live/liveStream", { id: equipmentId }],
   ];
-
-  for (const [path, params] of candidates) {
-    const r = await tryJson(client, path, params);
-    const n = (r.data || []).length;
-    attempts.push({ step: path.split("/").pop(), ok: r.success, n, msg: r.message });
-    if (r.success && n > 0) {
+  for (const [path, params] of streamPaths) {
+    const r = await call(client, path, params, schoolId, attempts);
+    if (r.success && Array.isArray(r.data) && r.data.length > 0) {
       return { ok: true, started, status: status?.data ?? null, streams: r.data, attempts };
     }
   }
