@@ -51,13 +51,26 @@ class ApiClient {
   void clearSession() => _session = null;
 
   /// 连通性检测：用于设置页的"测试连接"。
+  ///
+  /// 分两步：先探 /healthz（不带口令也可），再探 /auth/captcha 验证口令，
+  /// 这样能区分"连不上服务器"和"口令不匹配"——两者表现都是失败，但原因完全不同。
   Future<String> ping() async {
-    final res = await _http
+    final health = await _http
         .get(Uri.parse('$baseUrl/healthz'), headers: _common)
         .timeout(const Duration(seconds: 10));
-    if (res.statusCode != 200) throw ApiException('HTTP ${res.statusCode}');
-    final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-    return '服务在线 · ASR=${body['asr']} · 引擎=${body['engine'] ?? '-'}';
+    if (health.statusCode != 200) throw ApiException('服务返回 HTTP ${health.statusCode}');
+    final body = jsonDecode(utf8.decode(health.bodyBytes)) as Map<String, dynamic>;
+
+    final probe = await _http
+        .get(Uri.parse('$baseUrl/auth/captcha?key=0'), headers: _common)
+        .timeout(const Duration(seconds: 15));
+    if (probe.statusCode == 401) {
+      throw ApiException(
+        '服务可达，但访问口令不匹配（HTTP 401）。\n'
+        '请安装 v$kAppVersion 及以上客户端，或在下方填写与服务端一致的口令。',
+      );
+    }
+    return '服务在线 · 口令通过 · ASR=${body['asr']} · 引擎=${body['engine'] ?? '-'}';
   }
 
   Future<(List<int>, String)> fetchCaptcha(String captchaKey) async {
