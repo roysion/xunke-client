@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.16.0';
+const String kAppVersion = '0.17.0';
 
 const String kAccessToken = String.fromEnvironment(
   'BFF_ACCESS_TOKEN',
@@ -198,7 +198,7 @@ class ApiClient {
   }
 
   /// 教室内各教室的推流健康（能否拉到流）。
-  Future<List<Map<String, dynamic>>> roomHealth(String schoolId, {bool refresh = false}) async {
+  Future<Map<String, dynamic>> roomHealth(String schoolId, {bool refresh = false}) async {
     final res = await _http
         .get(
           Uri.parse('$baseUrl/rooms/health').replace(queryParameters: {
@@ -212,7 +212,7 @@ class ApiClient {
     if (res.statusCode != 200) {
       throw ApiException((body as Map)['error']?.toString() ?? '获取推流状态失败');
     }
-    return ((body as Map)['rooms'] as List).cast<Map<String, dynamic>>();
+    return (body as Map).cast<String, dynamic>();
   }
 
   /// 某个教室各路信号的画面健康（YAVG 判黑屏）。
@@ -306,6 +306,31 @@ class ApiClient {
           .post(Uri.parse('$baseUrl/auth/logout'), headers: _auth)
           .timeout(const Duration(seconds: 10));
     } catch (_) {}
+  }
+
+  /// 删除录制
+  Future<void> deleteRecord(String id) async {
+    await _http
+        .post(
+          Uri.parse('$baseUrl/record/delete'),
+          headers: {'Content-Type': 'application/json', ..._auth},
+          body: jsonEncode({'id': id}),
+        )
+        .timeout(const Duration(seconds: 30));
+  }
+
+  /// 下载录制文件（走本客户端，能容忍自签证书）
+  Future<List<int>> downloadRecord(String fileName) async {
+    final res = await _http
+        .get(
+          Uri.parse('$baseUrl/record/file').replace(queryParameters: {'name': fileName}),
+          headers: _auth,
+        )
+        .timeout(const Duration(minutes: 10));
+    if (res.statusCode != 200) {
+      throw ApiException('下载失败：${res.statusCode}');
+    }
+    return res.bodyBytes;
   }
 
   /// 录制文件地址
@@ -404,12 +429,16 @@ class ApiClient {
   }
 
   /// 服务端录制：开始
-  Future<Map<String, dynamic>> startRecord(String url, String name) async {
+  Future<Map<String, dynamic>> startRecord(String url, String name, {List<Map<String, dynamic>>? urls}) async {
     final res = await _http
         .post(
           Uri.parse('$baseUrl/record/start'),
           headers: {'Content-Type': 'application/json', ..._auth},
-          body: jsonEncode({'url': url, 'name': name}),
+          body: jsonEncode({
+            'url': url,
+            'name': name,
+            if (urls != null) 'urls': urls,
+          }),
         )
         .timeout(const Duration(seconds: 30));
     final body = jsonDecode(utf8.decode(res.bodyBytes));
