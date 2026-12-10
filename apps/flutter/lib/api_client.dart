@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.20.0';
+const String kAppVersion = '0.21.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -71,6 +71,12 @@ class ApiClient {
       _session == null ? _common : {..._common, 'Authorization': 'Bearer $_session'};
 
   bool get isLoggedIn => _session != null;
+
+  /// 从本地存储恢复会话（App 冷启动）。
+  void restoreSession(String? sid) {
+    if (sid == null || sid.isEmpty) return;
+    setSession(sid);
+  }
 
   void setSession(String sid) {
     _session = sid;
@@ -142,7 +148,7 @@ class ApiClient {
     if (res.statusCode != 200) {
       throw ApiException(body['error']?.toString() ?? '登录失败');
     }
-    _session = body['session'] as String;
+    setSession(body['session'] as String);
     return body;
   }
 
