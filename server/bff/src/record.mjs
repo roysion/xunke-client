@@ -35,6 +35,7 @@ function persist(job) {
       segments: job.segments,
       scores: job.scores,
       owner: job.owner,
+      tracks: (job.tracks || []).map((t) => ({ no: t.no, label: t.label, status: t.status, file: t.file })),
     };
     fs.writeFileSync(`${job.file}.json`, JSON.stringify(meta), "utf8");
   } catch {}
@@ -57,6 +58,7 @@ export function loadPersistedRecords() {
         marks: meta.marks || [],
         scores: meta.scores || [],
         chunks: Math.ceil((meta.segments || []).length / 3),
+        tracks: (meta.tracks || []).map((t) => ({ ...t, status: t.status === "recording" ? "interrupted" : t.status })),
       });
       n += 1;
     } catch {}
@@ -133,7 +135,16 @@ export function listRecords() {
     status: j.status,
     startedAt: j.startedAt,
     stoppedAt: j.stoppedAt,
-    bytes: fs.existsSync(j.file) ? fs.statSync(j.file).size : 0,
+    bytes: (j.tracks && j.tracks.length
+      ? j.tracks.reduce((a, t) => a + (fs.existsSync(t.file) ? fs.statSync(t.file).size : 0), 0)
+      : (fs.existsSync(j.file) ? fs.statSync(j.file).size : 0)),
+    tracks: (j.tracks || []).map((t) => ({
+      no: t.no,
+      label: t.label,
+      status: t.status,
+      file: path.basename(t.file),
+      bytes: fs.existsSync(t.file) ? fs.statSync(t.file).size : 0,
+    })),
     chunks: j.chunks,
     marks: j.marks.length,
     owner: j.owner,
@@ -245,7 +256,7 @@ function startAudioPipeline(job, url) {
   }, 15000);
 }
 
-export function startRecord({ url, name, maxSeconds = 3600, owner = null }) {
+export function startRecord({ url, urls, name, maxSeconds = 3600, owner = null }) {
   ensureDir();
   if (owner) {
     const mine = [...jobs.values()].filter((j) => j.owner === owner && j.status === "recording").length;
@@ -255,33 +266,48 @@ export function startRecord({ url, name, maxSeconds = 3600, owner = null }) {
   const safe = String(name || "record").replace(/[^\w\u4e00-\u9fa5-]+/g, "_").slice(0, 40);
   const file = path.join(DIR, `${id}_${safe}.mp4`);
 
-  const proc = spawn(
-    "ffmpeg",
-    ["-hide_banner", "-loglevel", "warning", "-t", String(maxSeconds), "-i", url,
-     "-c", "copy", "-movflags", "+faststart", "-y", file],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
+  // 支持一次录多路（教师/学生/电脑）。单路时保持原行为。
+  const list = Array.isArray(urls) && urls.length
+    ? urls
+    : [{ no: 12, label: "", url }];
+
+  const tracks = list.map((t, idx) => {
+    const suffix = list.length > 1 ? `_${t.label || t.no}` : "";
+    const trackFile = list.length > 1 ? file.replace(/\.mp4$/, `${suffix}.mp4`) : file;
+    const proc = spawn(
+      "ffmpeg",
+      ["-hide_banner", "-loglevel", "warning", "-t", String(maxSeconds), "-i", t.url,
+       "-c", "copy", "-movflags", "+faststart", "-y", trackFile],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    const track = { no: t.no, label: t.label || "", url: t.url, file: trackFile, proc, status: "recording", error: null };
+    proc.stderr.on("data", (d) => {
+      const text = d.toString();
+      if (/error|failed/i.test(text)) track.error = text.slice(0, 200);
+    });
+    proc.on("exit", (code) => {
+      track.status = code === 0 ? "done" : "failed";
+      if (code !== 0 && !track.error) track.error = `ffmpeg exit ${code}`;
+      if (job.tracks.every((x) => x.status !== "recording")) {
+        job.status = job.tracks.some((x) => x.status === "failed") ? "failed" : "done";
+        job.stoppedAt = Date.now();
+        persist(job);
+      }
+    });
+    return track;
+  });
+
   const job = {
-    id, name: name || safe, file, startedAt: Date.now(), proc,
+    id, name: name || safe, file, startedAt: Date.now(),
     status: "recording", error: null, chunks: 0, segments: [], scores: [], marks: [], owner,
+    tracks,
   };
   jobs.set(id, job);
 
-  proc.stderr.on("data", (d) => {
-    const t = d.toString();
-    if (/error|failed/i.test(t)) job.error = t.slice(0, 300);
-  });
-  proc.on("exit", (code) => {
-    job.status = code === 0 ? "done" : "failed";
-    job.stoppedAt = Date.now();
-    if (code !== 0 && !job.error) job.error = `ffmpeg exit ${code}`;
-    try { job.audioProc?.kill("SIGINT"); } catch {}
-    clearInterval(job.timer);
-    persist(job);
-  });
-
-  startAudioPipeline(job, url);
-  return { id, file, name: job.name };
+  // 音频优先取教师路（实测远场识别率最好的是主讲）
+  const audioSource = (tracks.find((x) => x.no === 12) || tracks[0]).url;
+  startAudioPipeline(job, audioSource);
+  return { id, file, name: job.name, tracks: tracks.map((t) => ({ no: t.no, label: t.label, file: t.file })) };
 }
 
 export function recordDetail(id) {
@@ -300,7 +326,31 @@ export function recordDetail(id) {
     segments: j.segments,
     scores: j.scores,
     owner: j.owner,
+    tracks: (j.tracks || []).map((t) => ({ no: t.no, label: t.label, status: t.status, file: path.basename(t.file) })),
   };
+}
+
+export function deleteRecord(id, owner = null) {
+  const j = jobs.get(id);
+  const target = j ? j.file : null;
+  if (j && owner && j.owner && j.owner !== owner) return { ok: false, message: "不是本人发起的录制" };
+  if (j && j.status === "recording") {
+    for (const t of j.tracks || []) {
+      try { t.proc.kill("SIGINT"); } catch {}
+    }
+    try { j.audioProc?.kill("SIGINT"); } catch {}
+    clearInterval(j.timer);
+  }
+  const baseFiles = (j?.tracks || []).map((t) => t.file);
+  const files = target
+    ? [target, `${target}.pcm`, `${target}.json`, ...baseFiles]
+    : [];
+  let removed = 0;
+  for (const f of files) {
+    try { if (fs.existsSync(f)) { fs.unlinkSync(f); removed += 1; } } catch {}
+  }
+  if (j) jobs.delete(id);
+  return { ok: removed > 0, removed };
 }
 
 export function stopRecord(id, owner = null) {
@@ -310,9 +360,12 @@ export function stopRecord(id, owner = null) {
     return { ok: false, message: "不是本人发起的录制" };
   }
   if (job.status === "recording") {
-    job.proc.kill("SIGINT");
+    for (const t of job.tracks || []) {
+      try { t.proc.kill("SIGINT"); } catch {}
+    }
     job.status = "stopping";
     clearInterval(job.timer);
+    try { job.audioProc?.kill("SIGINT"); } catch {}
   }
   return { ok: true };
 }
