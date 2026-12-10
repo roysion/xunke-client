@@ -8,6 +8,8 @@ import '../app_state.dart';
 import '../widgets/native_hls_view.dart';
 import '../widgets/player_view.dart';
 import 'login_page.dart';
+import 'package:file_picker/file_picker.dart';
+
 import 'live_rooms_page.dart';
 import 'report_page.dart';
 
@@ -35,7 +37,6 @@ class _RoomPageState extends State<RoomPage> {
   bool _loading = false;
   String? _error;
   int _main = 0; // 主画面在 _streams 中的下标
-  List<Map<String, dynamic>>? _signals; // 各路画面健康（用于选音频源）
   int? _audioNo; // 当前选用的音频信号号（12/13）
   String? _recordId;
   int _recordSec = 0;
@@ -152,7 +153,6 @@ class _RoomPageState extends State<RoomPage> {
         audio = 12;
       }
       setState(() {
-        _signals = sig;
         _audioNo = audio;
       });
     } catch (_) {
@@ -328,6 +328,26 @@ class _RoomPageState extends State<RoomPage> {
               '${last != null ? ' · 最近评分 ${last['total'] ?? '—'}（覆盖率 ${last['coverage']}%）' : ''}',
               style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
+            Wrap(
+              spacing: 8,
+              children: ['提问', '讨论', '演示', '练习']
+                  .map((l) => ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(l, style: const TextStyle(fontSize: 11)),
+                        onPressed: () async {
+                          final id = _recordId;
+                          if (id == null) return;
+                          try {
+                            await api.markRecord(id, l);
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('已打点：$l'), duration: const Duration(seconds: 1)),
+                            );
+                          } catch (_) {}
+                        },
+                      ))
+                  .toList(),
+            ),
             if (segs.isNotEmpty) ...[
               const SizedBox(height: 6),
               const Text('实时字幕', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
@@ -482,7 +502,7 @@ class _RoomPageState extends State<RoomPage> {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: _uploadRubric,
+                          onPressed: _pickRubricFile,
                           icon: const Icon(Icons.upload_file, size: 18),
                           label: const Text('上传量表'),
                         ),
@@ -532,54 +552,35 @@ class _RoomPageState extends State<RoomPage> {
     );
   }
 
-  Future<void> _uploadRubric() async {
-    final ctrl = TextEditingController();
-    final json = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('上传量表'),
-        content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                '粘贴量表 JSON（需包含 schemaVersion/id/name/scoring/dimensions，权重合计 100）。',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: ctrl,
-                maxLines: 8,
-                style: const TextStyle(fontSize: 11),
-                decoration: const InputDecoration(
-                  hintText: '{\"schemaVersion\":\"1.0.0\", ...}',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('使用')),
-        ],
-      ),
-    );
-    if (json == null || json.trim().isEmpty) return;
+  /// 选 Excel/JSON 量表文件 → 解析 → 直接分析
+  Future<void> _pickRubricFile() async {
     try {
-      final rubric = jsonDecode(json) as Map<String, dynamic>;
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['xlsx', 'json'],
+      );
+      final f = files.isEmpty ? null : files.first;
+      if (f == null) return;
+      final bytes = await f.readAsBytes();
+      Map<String, dynamic>? rubric;
+      if (f.name.toLowerCase().endsWith('.json')) {
+        rubric = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      } else {
+        rubric = await api.parseRubric(bytes);
+      }
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => ReportPage(rubric: rubric, title: '自定义量表分析'),
+          builder: (_) => ReportPage(rubric: rubric, title: '自定义量表 · ${f.name}'),
         ),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('量表 JSON 解析失败：$e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('量表导入失败：$e')));
     }
   }
+
+
 
   Future<void> _startRecord(String url) async {
     final ok = await showDialog<bool>(
