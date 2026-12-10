@@ -21,6 +21,7 @@ class ReportPage extends StatefulWidget {
     this.record,
     this.rubric,
     this.marks = const [],
+    this.sourceRecordId,
   });
 
   final Map<String, dynamic>? transcript;
@@ -32,6 +33,9 @@ class ReportPage extends StatefulWidget {
 
   /// 课堂事件打点（{at: 秒, label: 名称}）
   final List<Map<String, dynamic>> marks;
+
+  /// 来自哪次录制（用于录制列表标记"已分析"）
+  final String? sourceRecordId;
 
   @override
   State<ReportPage> createState() => _ReportPageState();
@@ -92,6 +96,7 @@ class _ReportPageState extends State<ReportPage> {
         level: (r['level'] as Map?)?['label']?.toString(),
         dimensions: (r['dimensions'] as List?) ?? const [],
         transcript: widget.transcript,
+        sourceRecordId: widget.sourceRecordId,
       ));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
