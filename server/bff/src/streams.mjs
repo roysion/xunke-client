@@ -36,12 +36,18 @@ export async function fetchStreams(client, equipmentId, schoolId = "0") {
 
 /** 设备状态（queryStatusF），同样做参数重试。 */
 export async function fetchStatus(client, equipmentId, schoolId = "0") {
+  let lastMessage = "";
+  let lastCode = null;
   for (const v of VARIANTS(schoolId)) {
     const qs = new URLSearchParams({ id: equipmentId, ...v }).toString();
     try {
       const r = await client.json(`edu-live/protect/recordEquipment/queryStatusF?${qs}`);
       if (r.success) return r;
-    } catch {}
+      lastMessage = r.message || lastMessage;
+      lastCode = r.code ?? lastCode;
+    } catch (e) {
+      lastMessage = lastMessage || String(e.message || e);
+    }
   }
-  return { success: false };
+  return { success: false, message: lastMessage, code: lastCode };
 }
