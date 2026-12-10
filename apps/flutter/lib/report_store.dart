@@ -15,6 +15,7 @@ class ReportRecord {
     required this.level,
     required this.dimensions,
     this.transcript,
+    this.sourceRecordId,
   });
 
   final String id;
@@ -26,6 +27,9 @@ class ReportRecord {
   final List<dynamic> dimensions;
   final Map<String, dynamic>? transcript;
 
+  /// 若报告来自某次录制，记录其 id，便于在录制列表里标记"已分析"
+  final String? sourceRecordId;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'title': title,
@@ -35,6 +39,7 @@ class ReportRecord {
         'level': level,
         'dimensions': dimensions,
         'transcript': transcript,
+        'sourceRecordId': sourceRecordId,
       };
 
   static ReportRecord fromJson(Map<String, dynamic> j) => ReportRecord(
@@ -46,6 +51,7 @@ class ReportRecord {
         level: j['level'] as String?,
         dimensions: (j['dimensions'] as List?) ?? const [],
         transcript: (j['transcript'] as Map?)?.cast<String, dynamic>(),
+        sourceRecordId: j['sourceRecordId'] as String?,
       );
 }
 
