@@ -60,6 +60,8 @@ class LocalProxy {
       final target = Uri.parse('${ApiClient.kStaticBaseUrl}/record/file?name=${Uri.encodeComponent(name)}');
       final out = await client.openUrl('GET', target);
       out.headers.set('X-Access-Token', ApiClient.kStaticAccessToken);
+      final sid = ApiClient.kStaticSession;
+      if (sid != null) out.headers.set('Authorization', 'Bearer $sid');
       final range = req.headers.value('range');
       if (range != null) out.headers.set('Range', range);
 
@@ -87,6 +89,8 @@ class LocalProxy {
           '${ApiClient.kStaticBaseUrl}/record/snapshot?name=${Uri.encodeComponent(name)}&at=$at');
       final out = await client.openUrl('GET', target);
       out.headers.set('X-Access-Token', ApiClient.kStaticAccessToken);
+      final sid = ApiClient.kStaticSession;
+      if (sid != null) out.headers.set('Authorization', 'Bearer $sid');
       final upstream = await out.close();
       req.response.statusCode = upstream.statusCode;
       final ct = upstream.headers.value('content-type');
