@@ -10,6 +10,7 @@ import '../widgets/player_view.dart';
 import 'login_page.dart';
 import 'package:file_picker/file_picker.dart';
 
+import '../widgets/marquee_text.dart';
 import 'live_rooms_page.dart';
 import 'report_page.dart';
 
@@ -48,7 +49,6 @@ class _RoomPageState extends State<RoomPage> {
   static const _labels = {12: '教师画面', 13: '学生区', 20: '电脑画面'};
 
   String get _equipmentId => (widget.room['id'] ?? '').toString();
-  bool get _onLive => widget.room['ifOnLive'] == true;
 
   @override
   void initState() {
@@ -473,8 +473,18 @@ class _RoomPageState extends State<RoomPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.room['name']?.toString() ?? '教室'),
-        actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh))],
+        title: MarqueeText(
+          widget.room['name']?.toString() ?? '教室',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        actions: [
+          IconButton(
+            tooltip: '快速切换教室',
+            onPressed: _quickSwitch,
+            icon: const Icon(Icons.swap_horiz),
+          ),
+          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -508,37 +518,40 @@ class _RoomPageState extends State<RoomPage> {
                 child: Center(child: Text('当前未开播', style: TextStyle(color: Colors.white70))),
               ),
             ),
-          const SizedBox(height: 8),
-          if (!_loading && _onLive == false && streams.isEmpty)
-            Text('平台标记：未开播（${{true: '在播', false: '未播'}[_onLive]}）',
-                style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          const SizedBox(height: 6),
           _errorView(),
-          if (mainUrl != null)
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: mainUrl));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('流地址已复制，可粘到 Safari 验证')),
-                  );
-                },
-                icon: const Icon(Icons.copy, size: 16),
-                label: const Text('复制流地址', style: TextStyle(fontSize: 12)),
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (var i = 0; i < streams.length; i++)
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(_label(streams[i]), style: const TextStyle(fontSize: 11)),
+                        selected: i == _main,
+                        onSelected: (_) => setState(() => _main = i),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          if (streams.length >= 2)
-            Wrap(
-              spacing: 8,
-              children: List.generate(streams.length, (i) {
-                return ChoiceChip(
-                  label: Text(_label(streams[i])),
-                  selected: i == _main,
-                  onSelected: (_) => setState(() => _main = i),
-                );
-              }),
-            ),
-          const SizedBox(height: 12),
+              if (mainUrl != null)
+                IconButton(
+                  tooltip: '复制流地址',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: mainUrl));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('流地址已复制'), duration: Duration(seconds: 2)),
+                    );
+                  },
+                  icon: const Icon(Icons.copy, size: 18),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
           if (_recordId != null) _recordingBanner() else
           Row(
             children: [
@@ -559,10 +572,10 @@ class _RoomPageState extends State<RoomPage> {
               ),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 10),
           Card(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -656,6 +669,54 @@ class _RoomPageState extends State<RoomPage> {
   }
 
 
+
+  /// 快速切换：选学校 → 选教室 → 直接替换当前页
+  Future<void> _quickSwitch() async {
+    try {
+      final schools = await api.schools();
+      if (!mounted) return;
+      final sid = await showModalBottomSheet<String>(
+        context: context,
+        builder: (_) => ListView(
+          children: [
+            const ListTile(title: Text('选择学校', style: TextStyle(fontWeight: FontWeight.w600))),
+            ...schools.map((s) => ListTile(
+                  dense: true,
+                  title: Text(s['name']?.toString() ?? ''),
+                  onTap: () => Navigator.pop(context, s['id']?.toString()),
+                )),
+          ],
+        ),
+      );
+      if (sid == null || !mounted) return;
+      final rooms = await api.rooms(sid);
+      if (!mounted) return;
+      final room = await showModalBottomSheet<Map<String, dynamic>>(
+        context: context,
+        builder: (_) => ListView(
+          children: [
+            const ListTile(title: Text('选择教室', style: TextStyle(fontWeight: FontWeight.w600))),
+            ...rooms.map((r) => ListTile(
+                  dense: true,
+                  title: Text(r['name']?.toString() ?? ''),
+                  subtitle: Text(r['ifOnLive'] == true ? '直播中' : '未开播',
+                      style: const TextStyle(fontSize: 11)),
+                  onTap: () => Navigator.pop(context, r),
+                )),
+          ],
+        ),
+      );
+      if (room == null || !mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => RoomPage(room: room, schoolId: sid),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('切换失败：$e')));
+    }
+  }
 
   Future<void> _startRecord(String url) async {
     final ok = await showDialog<bool>(
