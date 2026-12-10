@@ -1,0 +1,47 @@
+// 统一取流入口：参数组合按实测顺序重试。
+//
+// 踩过的坑：区域账号调 protect 接口时传 targetSchoolId 会被判「当前账号权限不足」，
+// 导致所有探测都以为"没有推流"。正确顺序是 schoolId=0 优先。
+
+const VARIANTS = (schoolId) => {
+  const list = [{ schoolId: "0" }, { schoolId: "0", targetSchoolId: schoolId }, { schoolId }];
+  const seen = new Set();
+  return list.filter((v) => {
+    const k = JSON.stringify(v);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+};
+
+/**
+ * 取教室各路信号。返回 {ok, streams, attempts}
+ * streams: [{streamNo, hls, flv, ...}]
+ */
+export async function fetchStreams(client, equipmentId, schoolId = "0") {
+  const attempts = [];
+  for (const v of VARIANTS(schoolId)) {
+    const qs = new URLSearchParams({ recordEquipmentId: equipmentId, ...v }).toString();
+    try {
+      const r = await client.json(`edu-live/protect/recordEquipment/stream?${qs}`);
+      const n = Array.isArray(r.data) ? r.data.length : 0;
+      attempts.push({ params: v, ok: r.success, n, msg: r.success ? undefined : r.message });
+      if (r.success && n > 0) return { ok: true, streams: r.data, attempts };
+    } catch (e) {
+      attempts.push({ params: v, ok: false, msg: String(e.message || e) });
+    }
+  }
+  return { ok: false, streams: [], attempts };
+}
+
+/** 设备状态（queryStatusF），同样做参数重试。 */
+export async function fetchStatus(client, equipmentId, schoolId = "0") {
+  for (const v of VARIANTS(schoolId)) {
+    const qs = new URLSearchParams({ id: equipmentId, ...v }).toString();
+    try {
+      const r = await client.json(`edu-live/protect/recordEquipment/queryStatusF?${qs}`);
+      if (r.success) return r;
+    } catch {}
+  }
+  return { success: false };
+}
