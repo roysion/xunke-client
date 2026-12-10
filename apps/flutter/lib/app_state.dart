@@ -1,3 +1,4 @@
+import 'account_store.dart';
 import 'api_client.dart';
 import 'settings.dart';
 
@@ -14,6 +15,14 @@ class AppState {
   static Future<void> init() async {
     settings = await AppSettings.load();
     api = _build();
+  }
+
+  /// 退出登录：丢弃服务端会话并清空本机账号缓存。
+  static Future<void> logout() async {
+    try {
+      await api.logout();
+    } catch (_) {}
+    await AccountStore.clear();
   }
 
   static ApiClient _build() => ApiClient(
