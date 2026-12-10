@@ -26,6 +26,8 @@ class _RoomsPageState extends State<RoomsPage> {
   String? _error;
   bool _region = false; // 区域级账号，需要选校
   bool _onlyLive = false;
+  bool _onlyStreaming = false;
+  Map<String, bool> _health = const {}; // equipmentId -> streamOk
 
   @override
   void initState() {
@@ -80,6 +82,16 @@ class _RoomsPageState extends State<RoomsPage> {
         _rooms = list;
         _loading = false;
       });
+      // 推流健康单独拉（较慢，先出列表再补状态）
+      try {
+        final h = await api.roomHealth(sid);
+        if (!mounted) return;
+        setState(() {
+          _health = {
+            for (final r in h) (r['id']?.toString() ?? ''): r['streamOk'] == true,
+          };
+        });
+      } catch (_) {}
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -204,11 +216,16 @@ class _RoomsPageState extends State<RoomsPage> {
   Widget _roomGrid() {
     final all = _rooms ?? const [];
     final liveCount = all.where((r) => r['ifOnLive'] == true).length;
-    final rooms = _onlyLive ? all.where((r) => r['ifOnLive'] == true).toList() : all;
+    final streamCount = all.where((r) => _health[r['id']?.toString()] == true).length;
+    var rooms = all;
+    if (_onlyLive) rooms = rooms.where((r) => r['ifOnLive'] == true).toList();
+    if (_onlyStreaming) {
+      rooms = rooms.where((r) => _health[r['id']?.toString()] == true).toList();
+    }
     if (rooms.isEmpty) {
       return Column(
         children: [
-          _liveBar(all.length, liveCount),
+          _liveBar(all.length, liveCount, streamCount),
           Expanded(
             child: Center(
               child: Text(
@@ -225,7 +242,7 @@ class _RoomsPageState extends State<RoomsPage> {
         final cols = c.maxWidth > 1100 ? 4 : (c.maxWidth > 700 ? 3 : 2);
         return Column(
           children: [
-            _liveBar(all.length, liveCount),
+            _liveBar(all.length, liveCount, streamCount),
             Expanded(
               child: GridView.builder(
           padding: const EdgeInsets.all(12),
@@ -259,13 +276,33 @@ class _RoomsPageState extends State<RoomsPage> {
                         children: [
                           Icon(
                             live ? Icons.videocam : Icons.videocam_off_outlined,
-                            size: 18,
+                            size: 16,
                             color: live ? Colors.green : Colors.grey,
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
                           Text(
                             live ? '直播中' : '未开播',
-                            style: TextStyle(fontSize: 12, color: live ? Colors.green : Colors.grey),
+                            style: TextStyle(fontSize: 11, color: live ? Colors.green : Colors.grey),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(
+                            _health[room['id']?.toString()] == true
+                                ? Icons.sensors
+                                : Icons.sensors_off,
+                            size: 16,
+                            color: _health[room['id']?.toString()] == true
+                                ? Colors.blue
+                                : Colors.grey,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _health[room['id']?.toString()] == true ? '推流正常' : '无推流',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: _health[room['id']?.toString()] == true
+                                  ? Colors.blue
+                                  : Colors.grey,
+                            ),
                           ),
                         ],
                       ),
@@ -290,17 +327,28 @@ class _RoomsPageState extends State<RoomsPage> {
     );
   }
 
-  Widget _liveBar(int total, int live) => Padding(
+  Widget _liveBar(int total, int live, int streaming) => Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('共 $total 间 · 直播中 $live 间',
+            Text('共 $total 间 · 直播中 $live 间 · 推流正常 $streaming 间',
                 style: const TextStyle(fontSize: 12, color: Colors.grey)),
-            const Spacer(),
-            FilterChip(
-              label: const Text('只看直播中', style: TextStyle(fontSize: 12)),
-              selected: _onlyLive,
-              onSelected: (v) => setState(() => _onlyLive = v),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              children: [
+                FilterChip(
+                  label: const Text('只看直播中', style: TextStyle(fontSize: 12)),
+                  selected: _onlyLive,
+                  onSelected: (v) => setState(() => _onlyLive = v),
+                ),
+                FilterChip(
+                  label: const Text('只看推流正常', style: TextStyle(fontSize: 12)),
+                  selected: _onlyStreaming,
+                  onSelected: (v) => setState(() => _onlyStreaming = v),
+                ),
+              ],
             ),
           ],
         ),
