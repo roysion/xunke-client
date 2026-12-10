@@ -21,7 +21,7 @@ import { scoreLesson, engineAvailable } from "./analysis.mjs";
 import { roomQuality, clearQualityCache, roomSignals } from "./quality.mjs";
 import { homeSummary, clearSummaryCache } from "./summary.mjs";
 import { openRoom } from "./rooms.mjs";
-import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords, recordDetail, loadPersistedRecords } from "./record.mjs";
+import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords, recordDetail, loadPersistedRecords, deleteRecord } from "./record.mjs";
 import { chatAboutLesson } from "./chat.mjs";
 import { readXlsx, rubricFromRows } from "./xlsx.mjs";
 import { schoolRoomHealth, clearHealthCache } from "./health.mjs";
@@ -285,7 +285,13 @@ async function handle(req, res) {
     const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
     if (!body.url) return sendJson(res, 400, { error: "缺少 url" });
     try {
-      const r = startRecord({ url: body.url, name: body.name, maxSeconds: body.maxSeconds, owner: sidFrom(req) });
+      const r = startRecord({
+        url: body.url,
+        urls: body.urls,
+        name: body.name,
+        maxSeconds: body.maxSeconds,
+        owner: sidFrom(req),
+      });
       log(`开始录制 ${r.id} → ${r.file}`);
       return sendJson(res, 200, { ok: true, ...r });
     } catch (e) {
@@ -357,6 +363,11 @@ async function handle(req, res) {
     return sendJson(res, 200, cleanupRecords());
   }
 
+  if (p === "/record/delete" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    return sendJson(res, 200, deleteRecord(body.id, sidFrom(req)));
+  }
   if (p === "/record/detail" && req.method === "GET") {
     if (!requireSession(req, res)) return;
     const d = recordDetail(url.searchParams.get("id") || "");
