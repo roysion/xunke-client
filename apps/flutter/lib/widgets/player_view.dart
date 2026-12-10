@@ -116,6 +116,9 @@ class _PlayerViewState extends State<PlayerView> {
 
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _player.setVolume(widget.muted ? 0 : 100);
+    });
     return Stack(
       fit: StackFit.expand,
       children: [
