@@ -670,46 +670,54 @@ class _RoomPageState extends State<RoomPage> {
 
 
 
-  /// 快速切换：选学校 → 选教室 → 直接替换当前页
+  /// 快速切换：直接列出**当前学校**的教室，选一个原地替换。
   Future<void> _quickSwitch() async {
     try {
-      final schools = await api.schools();
-      if (!mounted) return;
-      final sid = await showModalBottomSheet<String>(
-        context: context,
-        builder: (_) => ListView(
-          children: [
-            const ListTile(title: Text('选择学校', style: TextStyle(fontWeight: FontWeight.w600))),
-            ...schools.map((s) => ListTile(
-                  dense: true,
-                  title: Text(s['name']?.toString() ?? ''),
-                  onTap: () => Navigator.pop(context, s['id']?.toString()),
-                )),
-          ],
-        ),
-      );
-      if (sid == null || !mounted) return;
-      final rooms = await api.rooms(sid);
+      final rooms = await api.rooms(widget.schoolId);
       if (!mounted) return;
       final room = await showModalBottomSheet<Map<String, dynamic>>(
         context: context,
-        builder: (_) => ListView(
-          children: [
-            const ListTile(title: Text('选择教室', style: TextStyle(fontWeight: FontWeight.w600))),
-            ...rooms.map((r) => ListTile(
-                  dense: true,
-                  title: Text(r['name']?.toString() ?? ''),
-                  subtitle: Text(r['ifOnLive'] == true ? '直播中' : '未开播',
-                      style: const TextStyle(fontSize: 11)),
-                  onTap: () => Navigator.pop(context, r),
-                )),
-          ],
+        isScrollControlled: true,
+        builder: (_) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          maxChildSize: 0.9,
+          builder: (context, scroll) => ListView(
+            controller: scroll,
+            children: [
+              ListTile(
+                title: const Text('切换教室', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text('${widget.room['schoolName'] ?? ''} · 共 ${rooms.length} 间',
+                    style: const TextStyle(fontSize: 12)),
+              ),
+              const Divider(height: 1),
+              ...rooms.map((r) => ListTile(
+                    dense: true,
+                    leading: Icon(
+                      r['ifOnLive'] == true ? Icons.videocam : Icons.videocam_off_outlined,
+                      size: 18,
+                      color: r['ifOnLive'] == true ? Colors.green : Colors.grey,
+                    ),
+                    title: Text(r['name']?.toString() ?? '',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: r['id'] == widget.room['id'] ? FontWeight.w600 : null,
+                        )),
+                    trailing: r['id'] == widget.room['id']
+                        ? const Icon(Icons.check, size: 16, color: Colors.green)
+                        : null,
+                    onTap: () => Navigator.pop(context, r),
+                  )),
+            ],
+          ),
         ),
       );
       if (room == null || !mounted) return;
+      if (room['id'] == widget.room['id']) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => RoomPage(room: room, schoolId: sid),
+          builder: (_) => RoomPage(room: room, schoolId: widget.schoolId),
         ),
       );
     } catch (e) {
