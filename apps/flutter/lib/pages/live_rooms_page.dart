@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:video_player/video_player.dart';
+
 import '../app_state.dart';
 import 'room_page.dart';
 
@@ -96,6 +98,73 @@ class RecordsPage extends StatefulWidget {
   State<RecordsPage> createState() => _RecordsPageState();
 }
 
+String _fileNameOf(Map<String, dynamic> r) {
+  final id = r['id']?.toString() ?? '';
+  final name = r['name']?.toString() ?? '';
+  final safe = name.replaceAll(RegExp(r'[^\w\u4e00-\u9fa5-]+'), '_');
+  return '${id}_$safe.mp4';
+}
+
+class _RecordPlayerPage extends StatefulWidget {
+  const _RecordPlayerPage({required this.name, required this.file});
+
+  final String name;
+  final String file;
+
+  @override
+  State<_RecordPlayerPage> createState() => _RecordPlayerPageState();
+}
+
+class _RecordPlayerPageState extends State<_RecordPlayerPage> {
+  VideoPlayerController? _c;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _open();
+  }
+
+  Future<void> _open() async {
+    final c = VideoPlayerController.networkUrl(
+      api.recordFileUri(widget.file),
+      httpHeaders: api.streamHeaders,
+    );
+    setState(() => _c = c);
+    try {
+      await c.initialize();
+      await c.play();
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _c?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _c;
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.name)),
+      body: Center(
+        child: _error != null
+            ? Padding(padding: const EdgeInsets.all(20), child: Text(_error!))
+            : c == null || !c.value.isInitialized
+                ? const CircularProgressIndicator()
+                : AspectRatio(
+                    aspectRatio: c.value.aspectRatio == 0 ? 16 / 9 : c.value.aspectRatio,
+                    child: VideoPlayer(c),
+                  ),
+      ),
+    );
+  }
+}
+
 class _RecordsPageState extends State<RecordsPage> {
   List<Map<String, dynamic>>? _items;
   String? _error;
@@ -122,7 +191,26 @@ class _RecordsPageState extends State<RecordsPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('录制记录'),
-        actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh))],
+        actions: [
+          IconButton(
+            tooltip: '立即清理（按保留天数/容量）',
+            onPressed: () async {
+              try {
+                final r = await api.cleanupRecords();
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('已清理 ${r['removed']} 个旧文件')),
+                );
+                _load();
+              } catch (e) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('清理失败：$e')));
+              }
+            },
+            icon: const Icon(Icons.cleaning_services_outlined),
+          ),
+          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+        ],
       ),
       body: _error != null
           ? Center(child: Text(_error!))
@@ -144,8 +232,18 @@ class _RecordsPageState extends State<RecordsPage> {
                           title: Text(r['name']?.toString() ?? ''),
                           subtitle: Text(
                             '${r['status']} · ${mb.toStringAsFixed(1)}MB'
+                            '${r['marks'] != null ? ' · 打点 ${r['marks']}' : ''}'
                             '${r['error'] != null ? ' · ${r['error']}' : ''}',
                             style: const TextStyle(fontSize: 12),
+                          ),
+                          trailing: const Icon(Icons.play_circle_outline),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => _RecordPlayerPage(
+                                name: r['name']?.toString() ?? '',
+                                file: _fileNameOf(r),
+                              ),
+                            ),
                           ),
                         );
                       },
