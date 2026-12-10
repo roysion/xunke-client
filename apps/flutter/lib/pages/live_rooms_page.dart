@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
 import '../app_state.dart';
+import '../local_proxy.dart';
 import '../report_store.dart';
 import 'report_chat_page.dart';
 import 'report_page.dart';
@@ -160,13 +165,32 @@ class _RecordsPageState extends State<RecordsPage> {
 
   Future<void> _download(Map<String, dynamic> r) async {
     try {
-      final bytes = await api.downloadRecord(fileNameOf(r));
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/${fileNameOf(r)}');
+      final name = fileNameOf(r);
+      final bytes = await api.downloadRecord(name);
+      final tmp = await getTemporaryDirectory();
+      final file = File('${tmp.path}/$name');
       await file.writeAsBytes(bytes);
+
+      // 移动端存相册，桌面端存文档目录并提示路径
+      if (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          await Gal.putVideo(file.path, album: '巡课录制');
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已保存到相册「巡课录制」')),
+          );
+          return;
+        } catch (_) {
+          // 没授权就退回文档目录
+        }
+      }
+      final dir = await getApplicationDocumentsDirectory();
+      final saved = File('${dir.path}/$name');
+      await saved.writeAsBytes(bytes);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已保存到：${file.path}')),
+        SnackBar(content: Text('已保存到：${saved.path}')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -380,7 +404,7 @@ class _RecordsPageState extends State<RecordsPage> {
   }
 }
 
-/// 播放录制：先下载到本地再播（服务端是自签证书，AVPlayer 会拒绝直连）。
+/// 录制回放：三路同屏（左大右二），走本地代理边下边播，支持暂停/截图/分段。
 class RecordPlayerPage extends StatefulWidget {
   const RecordPlayerPage({
     super.key,
@@ -400,49 +424,146 @@ class RecordPlayerPage extends StatefulWidget {
 }
 
 class _RecordPlayerPageState extends State<RecordPlayerPage> {
-  VideoPlayerController? _c;
+  final List<VideoPlayerController> _ctrls = [];
+  final List<Map<String, dynamic>> _tracks = [];
+  int _main = 0;
+  bool _loading = true;
   String? _error;
-  String _stage = '正在下载…';
+  Timer? _tick;
 
   @override
   void initState() {
     super.initState();
     _open();
+    _tick = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (mounted && _ctrls.any((c) => c.value.isInitialized)) setState(() {});
+    });
   }
 
-  String _currentFile = '';
-
   Future<void> _open() async {
+    final list = widget.tracks.isNotEmpty
+        ? widget.tracks
+        : [
+            {'no': 0, 'label': '画面', 'file': widget.file},
+          ];
     try {
-      _currentFile = _currentFile.isEmpty ? widget.file : _currentFile;
-      final dir = await getTemporaryDirectory();
-      final f = File('${dir.path}/$_currentFile');
-      if (!await f.exists() || await f.length() == 0) {
-        final bytes = await api.downloadRecord(_currentFile);
-        await f.writeAsBytes(bytes);
+      for (final t in list) {
+        final name = t['file']?.toString() ?? widget.file;
+        final uri = await LocalProxy.recordUri(name);
+        final c = VideoPlayerController.networkUrl(uri);
+        await c.initialize();
+        await c.setLooping(false);
+        // 只让主画面出声，避免多路叠加
+        await c.setVolume(_tracks.length == 0 ? 1 : 0);
+        _ctrls.add(c);
+        _tracks.add({...t, 'file': name});
       }
       if (!mounted) return;
-      setState(() => _stage = '正在加载…');
-      await _c?.dispose();
-      final c = VideoPlayerController.file(f);
-      await c.initialize();
-      await c.play();
-      if (!mounted) return;
-      setState(() => _c = c);
+      setState(() {
+        _loading = false;
+        _main = 0;
+      });
+      if (_ctrls.isNotEmpty) await _ctrls[0].play();
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
   }
 
+  Future<void> _selectMain(int i) async {
+    setState(() => _main = i);
+    for (var k = 0; k < _ctrls.length; k++) {
+      await _ctrls[k].setVolume(k == i ? 1 : 0);
+    }
+  }
+
+  bool get _playing => _ctrls.isNotEmpty && _ctrls[_main].value.isPlaying;
+
+  Future<void> _toggle() async {
+    final c = _ctrls[_main];
+    if (c.value.isPlaying) {
+      await c.pause();
+    } else {
+      await c.play();
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _seek(double s) async {
+    final c = _ctrls[_main];
+    await c.seekTo(Duration(milliseconds: (s * 1000).round()));
+  }
+
+  Future<void> _snapshot() async {
+    try {
+      final c = _ctrls[_main];
+      final at = c.value.position.inSeconds;
+      final uri = Uri.parse('http://127.0.0.1:${LocalProxy.port}/snap'
+          '?name=${Uri.encodeComponent(_tracks[_main]['file'] as String)}&at=$at');
+      final client = HttpClient();
+      final req = await client.getUrl(uri);
+      final res = await req.close();
+      final bytes = await res.fold<List<int>>([], (a, b) => a..addAll(b));
+      client.close(force: true);
+      try {
+        await Gal.putImageBytes(Uint8List.fromList(bytes), name: 'xunke_${DateTime.now().millisecondsSinceEpoch}');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已保存到相册')));
+      } catch (_) {
+        final dir = await getApplicationDocumentsDirectory();
+        final f = File('${dir.path}/snap_${DateTime.now().millisecondsSinceEpoch}.jpg');
+        await f.writeAsBytes(bytes);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已保存到：${f.path}')));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('截图失败：$e')));
+    }
+  }
+
+  Future<void> _clip() async {
+    final c = _ctrls[_main];
+    final pos = c.value.position.inSeconds;
+    final start = pos > 30 ? pos - 30 : 0;
+    final end = pos + 30;
+    try {
+      final name = _tracks[_main]['file'] as String;
+      await api.clipRecord(name, start, end);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已截取 ${start}s–${end}s 片段')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('分段失败：$e')));
+    }
+  }
+
+  Widget _video(int i) {
+    final c = _ctrls[i];
+    return FittedBox(
+      fit: BoxFit.contain,
+      child: SizedBox(
+        width: c.value.size.width,
+        height: c.value.size.height,
+        child: VideoPlayer(c),
+      ),
+    );
+  }
+
   @override
   void dispose() {
-    _c?.dispose();
+    _tick?.cancel();
+    // 彻底释放，防止退出页面后还有声音
+    for (final c in _ctrls) {
+      c.pause();
+      c.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = _c;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.name),
@@ -481,55 +602,140 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          if (widget.tracks.length > 1)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                children: [
-                  for (final t in widget.tracks)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(t['label']?.toString() ?? '信号${t['no']}',
-                            style: const TextStyle(fontSize: 12)),
-                        selected: _currentFile == t['file'],
-                        onSelected: (_) {
-                          setState(() {
-                            _currentFile = t['file']?.toString() ?? widget.file;
-                            _c = null;
-                            _error = null;
-                            _stage = '正在下载…';
-                          });
-                          _open();
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          Expanded(
-            child: Center(
-        child: _error != null
-            ? Padding(padding: const EdgeInsets.all(20), child: Text(_error!))
-            : c == null
-                ? Column(
+      body: _error != null
+          ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Text(_error!)))
+          : _loading
+              ? const Center(
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const CircularProgressIndicator(),
-                      const SizedBox(height: 12),
-                      Text(_stage, style: const TextStyle(color: Colors.grey)),
+                      CircularProgressIndicator(),
+                      SizedBox(height: 12),
+                      Text('正在连接…', style: TextStyle(color: Colors.grey)),
                     ],
-                  )
-                : AspectRatio(
-                    aspectRatio: c.value.aspectRatio == 0 ? 16 / 9 : c.value.aspectRatio,
-                    child: VideoPlayer(c),
                   ),
-            ),
-          ),
-        ],
-      ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: GestureDetector(
+                              onTap: _toggle,
+                              child: Container(
+                                color: Colors.black,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    _video(_main),
+                                    Positioned(
+                                      left: 6,
+                                      top: 6,
+                                      child: _tag(_tracks[_main]['label']?.toString() ?? '画面'),
+                                    ),
+                                    if (!_playing)
+                                      const Center(
+                                        child: Icon(Icons.play_circle, color: Colors.white70, size: 48),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 1,
+                            child: Column(
+                              children: [
+                                for (var i = 0; i < _tracks.length; i++)
+                                  if (i != _main) ...[
+                                    if (i > 1) const SizedBox(height: 6),
+                                    Expanded(
+                                      child: GestureDetector(
+                                        onTap: () => _selectMain(i),
+                                        child: Container(
+                                          color: Colors.black,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              _video(i),
+                                              Positioned(
+                                                left: 4,
+                                                top: 4,
+                                                child: _tag(_tracks[i]['label']?.toString() ?? '画面', small: true),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (_ctrls.isNotEmpty)
+                      ValueListenableBuilder<VideoPlayerValue>(
+                        valueListenable: _ctrls[_main],
+                        builder: (_, v, __) => Column(
+                          children: [
+                            Slider(
+                              value: v.position.inMilliseconds
+                                  .clamp(0, v.duration.inMilliseconds)
+                                  .toDouble(),
+                              max: v.duration.inMilliseconds.toDouble().clamp(1, double.infinity),
+                              onChanged: (x) => _seek(x / 1000),
+                            ),
+                            Row(
+                              children: [
+                                IconButton.filled(
+                                  onPressed: _toggle,
+                                  icon: Icon(v.isPlaying ? Icons.pause : Icons.play_arrow),
+                                ),
+                                const Spacer(),
+                                Text(
+                                  '${_fmt(v.position)} / ${_fmt(v.duration)}',
+                                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                ),
+                                const Spacer(),
+                                IconButton(
+                                  tooltip: '截图（存相册）',
+                                  onPressed: _snapshot,
+                                  icon: const Icon(Icons.photo_camera_outlined),
+                                ),
+                                IconButton(
+                                  tooltip: '截取前后 30 秒',
+                                  onPressed: _clip,
+                                  icon: const Icon(Icons.content_cut),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
     );
+  }
+
+  Widget _tag(String text, {bool small = false}) => DecoratedBox(
+        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(4)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Text(text, style: TextStyle(color: Colors.white, fontSize: small ? 10 : 11)),
+        ),
+      );
+
+  String _fmt(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 }
