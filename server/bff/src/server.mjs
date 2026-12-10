@@ -39,7 +39,7 @@ const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.16.0";
+const SERVER_VERSION = "0.20.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -626,19 +626,29 @@ async function main() {
   const handler = (req, res) => {
     handle(req, res).catch((e) => {
       log("未处理异常:", e.message);
+      noteError(`${req.method} ${req.url}: ${e.message}`);
       if (!res.headersSent) sendJson(res, 500, { error: String(e.message || e) });
     });
   };
 
+  // 记录所有 4xx/5xx，供"服务状态"页展示（客户端反馈问题时最有用的信息）
+  const noteStatus = (req, res) => {
+    const orig = res.writeHead.bind(res);
+    res.writeHead = (code, ...rest) => {
+      if (code >= 400) noteError(`${code} ${req.method} ${(req.url || "").split("?")[0]}`);
+      return orig(code, ...rest);
+    };
+  };
+
   if (!HTTP_ONLY) {
     const { key, cert } = ensureCert();
-    https.createServer({ key, cert }, handler).listen(PORT_HTTPS, () => {
+    https.createServer({ key, cert }, (req, res) => { noteStatus(req, res); handler(req, res); }).listen(PORT_HTTPS, () => {
       log(`HTTPS 已启动  https://0.0.0.0:${PORT_HTTPS}  → 平台 ${PLATFORM_BASE}  ASR=${asr.provider}`);
     });
   }
   // HTTP 仅用于本地调试：默认关闭，避免端口冲突与明文暴露
   if (HTTP_ONLY || process.env.BFF_ENABLE_HTTP === "1") {
-    const httpServer = http.createServer(handler);
+    const httpServer = http.createServer((req, res) => { noteStatus(req, res); handler(req, res); });
     httpServer.on("error", (e) => log(`HTTP 监听失败（${e.code}），HTTPS 不受影响`));
     httpServer.listen(PORT_HTTP, () => log(`HTTP  已启动  http://0.0.0.0:${PORT_HTTP}`));
   } else {
