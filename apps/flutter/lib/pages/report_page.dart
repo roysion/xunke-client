@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../report_store.dart';
+import 'report_chat_page.dart';
 
 /// 课堂分析报告页。
 ///
@@ -186,6 +187,21 @@ class _ReportPageState extends State<ReportPage> {
           ),
         ),
         const SizedBox(height: 8),
+        if (widget.transcript != null)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.chat_bubble_outline),
+              title: const Text('和 AI 聊聊这节课'),
+              subtitle: const Text('基于本次课堂转写提问，回答会引用时间戳'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ReportChatPage(transcript: widget.transcript!),
+                ),
+              ),
+            ),
+          ),
+        if (widget.transcript != null) const SizedBox(height: 8),
         ...dims.map((d) => _dimensionCard(context, (d as Map).cast<String, dynamic>())),
       ],
     );
