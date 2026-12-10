@@ -21,7 +21,9 @@ import { scoreLesson, engineAvailable } from "./analysis.mjs";
 import { roomQuality, clearQualityCache, roomSignals } from "./quality.mjs";
 import { homeSummary, clearSummaryCache } from "./summary.mjs";
 import { openRoom } from "./rooms.mjs";
-import { startRecord, stopRecord, listRecords, liveState } from "./record.mjs";
+import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords } from "./record.mjs";
+import { chatAboutLesson } from "./chat.mjs";
+import { readXlsx, rubricFromRows } from "./xlsx.mjs";
 import { schoolRoomHealth, clearHealthCache } from "./health.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -275,6 +277,66 @@ async function handle(req, res) {
     const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
     return sendJson(res, 200, stopRecord(body.id));
   }
+  // 录制打点
+  if (p === "/record/mark" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    return sendJson(res, 200, markRecord(body.id, body.label || "事件"));
+  }
+
+  // 录制文件下载/回放
+  if (p === "/record/file" && req.method === "GET") {
+    if (!requireSession(req, res)) return;
+    const name = url.searchParams.get("name") || "";
+    const safeName = path.basename(name);
+    const file = path.join(process.env.RECORD_DIR || path.resolve(process.cwd(), "../../records"), safeName);
+    if (!fs.existsSync(file)) return sendJson(res, 404, { error: "文件不存在" });
+    const stat = fs.statSync(file);
+    res.writeHead(200, {
+      "Content-Type": "video/mp4",
+      "Content-Length": stat.size,
+      "Content-Disposition": `inline; filename="${encodeURIComponent(safeName)}"`,
+    });
+    return fs.createReadStream(file).pipe(res);
+  }
+
+  // 报告 AI 对话
+  if (p === "/chat/report" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    const key = String(req.headers["x-deepseek-key"] || process.env.DEEPSEEK_KEY || "");
+    if (!key) return sendJson(res, 503, { error: "未配置 DeepSeek Key" });
+    const segs = ((body.transcript || {}).segments || []);
+    if (!segs.length) return sendJson(res, 400, { error: "缺少课堂转写" });
+    try {
+      const r = await chatAboutLesson({ segments: segs, question: body.question, key, metrics: body.metrics || {} });
+      log(`AI 对话 ${r.usedSegments} 段 ${r.tokens} tokens`);
+      return sendJson(res, 200, r);
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
+    }
+  }
+
+  // 解析上传的 Excel 量表 → 规范 JSON
+  if (p === "/rubric/parse" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
+    const buf = await readBody(req);
+    if (!buf.length) return sendJson(res, 400, { error: "文件为空" });
+    try {
+      const wb = readXlsx(buf);
+      const rubric = rubricFromRows(wb);
+      return sendJson(res, 200, { ok: true, rubric });
+    } catch (e) {
+      return sendJson(res, 400, { error: String(e.message || e) });
+    }
+  }
+
+  // 手动触发清理
+  if (p === "/record/cleanup" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
+    return sendJson(res, 200, cleanupRecords());
+  }
+
   if (p === "/record/live" && req.method === "GET") {
     if (!requireSession(req, res)) return;
     const st = liveState(url.searchParams.get("id") || "");
@@ -402,6 +464,17 @@ async function main() {
     sessions.set("dev-session", { client, createdAt: Date.now(), guestId: "dev-seed" });
     log("已预置 dev-session（BFF_SEED_TOKEN）");
   }
+
+  // 录制自动清理：启动时一次，之后每小时
+  try {
+    const r = cleanupRecords();
+    if (r.removed) log(`自动清理：删除 ${r.removed} 个旧录制`);
+  } catch (e) {
+    log(`清理失败：${e.message}`);
+  }
+  setInterval(() => {
+    try { cleanupRecords(); } catch {}
+  }, 3600_000).unref?.();
 
   const handler = (req, res) => {
     handle(req, res).catch((e) => {
