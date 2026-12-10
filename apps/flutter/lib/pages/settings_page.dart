@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../api_client.dart';
 import '../app_state.dart';
 import '../settings.dart';
+import 'login_page.dart';
+import 'status_page.dart';
 
 /// 服务器设置：地址/端口可改 + 连通性测试 + 自签证书开关。
 class SettingsPage extends StatefulWidget {
@@ -179,7 +181,31 @@ class _SettingsPageState extends State<SettingsPage> {
             obscureText: true,
             decoration: const InputDecoration(labelText: '讯飞 APISecret', border: OutlineInputBorder()),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.monitor_heart_outlined),
+            title: const Text('服务状态'),
+            subtitle: const Text('会话、录制、密钥配置与最近错误'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const StatusPage()),
+            ),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.logout, color: Colors.redAccent),
+            title: const Text('退出登录', style: TextStyle(color: Colors.redAccent)),
+            onTap: () async {
+              await AppState.logout();
+              if (!context.mounted) return;
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const LoginPage()),
+                (r) => false,
+              );
+            },
+          ),
+          const Divider(),
           Row(
             children: [
               Expanded(
