@@ -253,6 +253,15 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(height: 10),
           _actionCard(
+            '录制记录',
+            '回放、下载、裁剪与 AI 分析',
+            Icons.movie_outlined,
+            () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const RecordsPage()),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _actionCard(
             '批量汇总',
             '多份报告的维度平均分与明细',
             Icons.analytics_outlined,
