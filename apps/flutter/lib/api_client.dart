@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.13.0';
+const String kAppVersion = '0.14.0';
 
 const String kAccessToken = String.fromEnvironment(
   'BFF_ACCESS_TOKEN',
@@ -195,6 +195,54 @@ class ApiClient {
       return (r['data'] as List).cast<Map<String, dynamic>>();
     }
     throw ApiException('获取学校列表失败');
+  }
+
+  /// 教室内各教室的推流健康（能否拉到流）。
+  Future<List<Map<String, dynamic>>> roomHealth(String schoolId, {bool refresh = false}) async {
+    final res = await _http
+        .get(
+          Uri.parse('$baseUrl/rooms/health').replace(queryParameters: {
+            'schoolId': schoolId,
+            if (refresh) 'refresh': '1',
+          }),
+          headers: _auth,
+        )
+        .timeout(const Duration(seconds: 180));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '获取推流状态失败');
+    }
+    return ((body as Map)['rooms'] as List).cast<Map<String, dynamic>>();
+  }
+
+  /// 某个教室各路信号的画面健康（YAVG 判黑屏）。
+  Future<List<Map<String, dynamic>>> roomSignals(String equipmentId) async {
+    final res = await _http
+        .get(
+          Uri.parse('$baseUrl/rooms/signals').replace(queryParameters: {'id': equipmentId}),
+          headers: _auth,
+        )
+        .timeout(const Duration(seconds: 120));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '信号探测失败');
+    }
+    return ((body as Map)['signals'] as List).cast<Map<String, dynamic>>();
+  }
+
+  /// 录制过程中的实时字幕与阶段评分。
+  Future<Map<String, dynamic>> recordLive(String id) async {
+    final res = await _http
+        .get(
+          Uri.parse('$baseUrl/record/live').replace(queryParameters: {'id': id}),
+          headers: _auth,
+        )
+        .timeout(const Duration(seconds: 20));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '获取录制状态失败');
+    }
+    return (body as Map).cast<String, dynamic>();
   }
 
   /// 打开教室：查状态 → 必要时启动直播 → 取流（与移动端网页一致）。
