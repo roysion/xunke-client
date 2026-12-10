@@ -243,6 +243,11 @@ function startAudioPipeline(job, url) {
             total: report.total,
             coverage: report.coverage,
             level: report.level?.label ?? null,
+            dimensions: (report.dimensions || []).map((d) => ({
+              name: d.name,
+              score: d.score,
+              note: (d.rationale || d.summary || "").slice(0, 80),
+            })),
           });
         } catch (e) {
           job.asrError = `评分失败: ${String(e.message || e).slice(0, 120)}`;
@@ -341,14 +346,17 @@ export function deleteRecord(id, owner = null) {
     try { j.audioProc?.kill("SIGINT"); } catch {}
     clearInterval(j.timer);
   }
-  const baseFiles = (j?.tracks || []).map((t) => t.file);
-  const files = target
-    ? [target, `${target}.pcm`, `${target}.json`, ...baseFiles]
-    : [];
+  // 不依赖内存里的路径：按 id 前缀扫描目录，删掉所有关联文件（mp4/pcm/json/多路后缀）
   let removed = 0;
-  for (const f of files) {
-    try { if (fs.existsSync(f)) { fs.unlinkSync(f); removed += 1; } } catch {}
-  }
+  try {
+    for (const f of fs.readdirSync(DIR)) {
+      if (!f.startsWith(`${id}_`) && !f.startsWith(`${id}.`)) continue;
+      try {
+        fs.unlinkSync(path.join(DIR, f));
+        removed += 1;
+      } catch {}
+    }
+  } catch {}
   if (j) jobs.delete(id);
   return { ok: removed > 0, removed };
 }
