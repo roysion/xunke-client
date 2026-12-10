@@ -18,10 +18,11 @@ import { fileURLToPath } from "node:url";
 import { PlatformClient } from "./platform.mjs";
 import { transcribeFileChunked, mockTranscribe, asrConfigFromEnv } from "./iflytek.mjs";
 import { scoreLesson, engineAvailable } from "./analysis.mjs";
-import { roomQuality, clearQualityCache } from "./quality.mjs";
+import { roomQuality, clearQualityCache, roomSignals } from "./quality.mjs";
 import { homeSummary, clearSummaryCache } from "./summary.mjs";
 import { openRoom } from "./rooms.mjs";
-import { startRecord, stopRecord, listRecords } from "./record.mjs";
+import { startRecord, stopRecord, listRecords, liveState } from "./record.mjs";
+import { schoolRoomHealth, clearHealthCache } from "./health.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONF = path.join(HERE, "..", "conf");
@@ -274,6 +275,12 @@ async function handle(req, res) {
     const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
     return sendJson(res, 200, stopRecord(body.id));
   }
+  if (p === "/record/live" && req.method === "GET") {
+    if (!requireSession(req, res)) return;
+    const st = liveState(url.searchParams.get("id") || "");
+    if (!st) return sendJson(res, 404, { error: "任务不存在" });
+    return sendJson(res, 200, st);
+  }
   if (p === "/record/list" && req.method === "GET") {
     if (!requireSession(req, res)) return;
     return sendJson(res, 200, { items: listRecords() });
@@ -305,6 +312,36 @@ async function handle(req, res) {
       if (url.searchParams.get("refresh") === "1") clearSummaryCache();
       const data = await homeSummary(session.client);
       return sendJson(res, 200, data);
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
+    }
+  }
+
+  // 单个教室各路信号健康（选音频源用）
+  if (p === "/rooms/signals" && req.method === "GET") {
+    const sid = sidFrom(req);
+    const session = sid ? sessions.get(sid) : null;
+    if (!session) return sendJson(res, 401, { error: "会话无效或已过期" });
+    const id = url.searchParams.get("id");
+    if (!id) return sendJson(res, 400, { error: "缺少 id" });
+    try {
+      const signals = await roomSignals(session.client, id, url.searchParams.get("schoolId") || "0");
+      return sendJson(res, 200, { signals });
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
+    }
+  }
+
+  // 教室推流健康（每个教室能否拉到流）
+  if (p === "/rooms/health" && req.method === "GET") {
+    const sid = sidFrom(req);
+    const session = sid ? sessions.get(sid) : null;
+    if (!session) return sendJson(res, 401, { error: "会话无效或已过期" });
+    const schoolId = url.searchParams.get("schoolId");
+    if (!schoolId) return sendJson(res, 400, { error: "缺少 schoolId" });
+    try {
+      if (url.searchParams.get("refresh") === "1") clearHealthCache(schoolId);
+      return sendJson(res, 200, await schoolRoomHealth(session.client, schoolId));
     } catch (e) {
       return sendJson(res, 502, { error: String(e.message || e) });
     }
