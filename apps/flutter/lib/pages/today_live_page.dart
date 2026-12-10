@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app_state.dart';
 import 'room_page.dart';
 import 'rooms_page.dart';
 
@@ -19,6 +20,26 @@ class TodayLivePage extends StatelessWidget {
 
   /// 当前在播教室明细（用于点直播项直接进教室）
   final List<Map<String, dynamic>> liveRooms;
+
+  /// 在播明细里没有时，到该校教室列表里按名称再找一次（名称可能需要忽略空白）
+  Future<Map<String, dynamic>?> _resolveBySchool(Map<String, dynamic> it) async {
+    final sid = it['schoolId']?.toString();
+    final name = it['room']?.toString();
+    if (sid == null || name == null) return null;
+    try {
+      final rooms = await api.rooms(sid);
+      String norm(String s) => s.replaceAll(RegExp(r'\s+'), '');
+      final target = rooms.where((r) => norm(r['name']?.toString() ?? '') == norm(name)).toList();
+      if (target.isEmpty) return null;
+      return {
+        'equipmentId': target.first['id'],
+        'room': target.first['name'],
+        'schoolId': sid,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// 按教室名匹配在播设备，匹配上就直接进教室页
   Map<String, dynamic>? _matchRoom(Map<String, dynamic> it) {
@@ -59,8 +80,8 @@ class TodayLivePage extends StatelessWidget {
                     it['stateText']?.toString() ?? '',
                     style: TextStyle(fontSize: 11, color: live ? Colors.green : Colors.grey),
                   ),
-                  onTap: () {
-                    final matched = _matchRoom(it);
+                  onTap: () async {
+                    final matched = _matchRoom(it) ?? await _resolveBySchool(it);
                     if (matched != null) {
                       Navigator.of(context).push(
                         MaterialPageRoute(
