@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.17.0';
+const String kAppVersion = '0.18.0';
 
 const String kAccessToken = String.fromEnvironment(
   'BFF_ACCESS_TOKEN',
@@ -27,7 +27,14 @@ class ApiClient {
     this.iflytekApiKey = '',
     this.iflytekApiSecret = '',
   })  : accessToken = (accessToken == null || accessToken.isEmpty) ? kAccessToken : accessToken,
-        _http = _buildHttpClient(allowInsecureTls);
+        _http = _buildHttpClient(allowInsecureTls) {
+    kStaticBaseUrl = baseUrl;
+    kStaticAccessToken = this.accessToken;
+  }
+
+  /// 供本地代理使用（同一进程内，非跨用户共享）
+  static String kStaticBaseUrl = '';
+  static String kStaticAccessToken = '';
 
   final String deepseekKey;
   final String iflytekAppId;
@@ -306,6 +313,20 @@ class ApiClient {
           .post(Uri.parse('$baseUrl/auth/logout'), headers: _auth)
           .timeout(const Duration(seconds: 10));
     } catch (_) {}
+  }
+
+  /// 裁剪片段
+  Future<void> clipRecord(String name, int start, int end) async {
+    final res = await _http
+        .post(
+          Uri.parse('$baseUrl/record/clip'),
+          headers: {'Content-Type': 'application/json', ..._auth},
+          body: jsonEncode({'name': name, 'start': start, 'end': end}),
+        )
+        .timeout(const Duration(minutes: 5));
+    if (res.statusCode != 200) {
+      throw ApiException('分段失败：${res.statusCode}');
+    }
   }
 
   /// 删除录制
