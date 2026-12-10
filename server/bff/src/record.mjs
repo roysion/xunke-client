@@ -1,17 +1,43 @@
-// 服务端录制：拉流 → ffmpeg -c copy 落盘，零转码。
+// 服务端录制 + 录制期间实时转写（准实时）。
 //
-// 为什么放服务端：手机端录制受后台/锁屏限制，且平台流地址带 ticket；
-// 服务端常驻进程录制最稳，客户端只负责下发指令与查看进度。
+// 视频：ffmpeg -c copy 落 mp4（零转码）
+// 音频：并行拉一条 16k 单声道 PCM，每 60 秒切片送讯飞转写，每 5 片跑一次量表评分
+//
+// 这样客户端只需轮询 /record/live 就能看到"边录边出字幕 + 阶段评分"。
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { transcribeFile, pcmToWav } from "./iflytek.mjs";
+import { scoreLesson } from "./analysis.mjs";
+
 const DIR = process.env.RECORD_DIR || path.resolve(process.cwd(), "../../records");
-const jobs = new Map(); // id -> {id, name, file, startedAt, proc, status, error}
+const CHUNK_SECONDS = Number(process.env.RECORD_CHUNK_SECONDS || 60);
+const SCORE_EVERY = Number(process.env.RECORD_SCORE_EVERY || 5);
+
+const jobs = new Map();
 
 function ensureDir() {
   fs.mkdirSync(DIR, { recursive: true });
+}
+
+function wavHeader(pcmLength) {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0);
+  h.writeUInt32LE(36 + pcmLength, 4);
+  h.write("WAVE", 8);
+  h.write("fmt ", 12);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(16000, 24);
+  h.writeUInt32LE(32000, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write("data", 36);
+  h.writeUInt32LE(pcmLength, 40);
+  return h;
 }
 
 export function listRecords() {
@@ -23,8 +49,101 @@ export function listRecords() {
     startedAt: j.startedAt,
     stoppedAt: j.stoppedAt,
     bytes: fs.existsSync(j.file) ? fs.statSync(j.file).size : 0,
+    chunks: j.chunks,
     error: j.error,
   }));
+}
+
+export function liveState(id) {
+  const j = jobs.get(id);
+  if (!j) return null;
+  return {
+    id: j.id,
+    status: j.status,
+    startedAt: j.startedAt,
+    chunks: j.chunks,
+    segments: j.segments.slice(-40),
+    scores: j.scores.slice(-5),
+    asrError: j.asrError,
+  };
+}
+
+function startAudioPipeline(job, url) {
+  const pcmPath = `${job.file}.pcm`;
+  const audioProc = spawn(
+    "ffmpeg",
+    ["-hide_banner", "-loglevel", "error", "-i", url, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-y", pcmPath],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+  job.audioProc = audioProc;
+  job.pcmPath = pcmPath;
+  audioProc.stderr.on("data", (d) => {
+    const t = d.toString();
+    // 只记录真正的错误，忽略 dts/past duration 之类的告警
+    if (/error|failed|Invalid data/i.test(t)) job.asrError = t.slice(0, 200);
+  });
+
+  let offset = 0;
+  let transcoding = false;
+  job.timer = setInterval(async () => {
+    if (transcoding || !fs.existsSync(pcmPath)) return;
+    transcoding = true;
+    try {
+      const size = fs.statSync(pcmPath).size;
+      const chunkBytes = CHUNK_SECONDS * 32000;
+      if (size - offset < chunkBytes) {
+        transcoding = false;
+        return;
+      }
+      const fd = fs.openSync(pcmPath, "r");
+      const buf = Buffer.alloc(chunkBytes);
+      fs.readSync(fd, buf, 0, chunkBytes, offset);
+      fs.closeSync(fd);
+      const base = Math.round((offset / 32000) * 1000);
+      offset += chunkBytes;
+
+      const appId = process.env.IFLYTEK_APPID;
+      const apiKey = process.env.IFLYTEK_APIKEY;
+      const apiSecret = process.env.IFLYTEK_APISECRET;
+      if (!appId || !apiKey || !apiSecret) {
+        job.asrError = "未配置讯飞密钥，跳过转写";
+        transcoding = false;
+        return;
+      }
+      const segs = await transcribeFile({
+        buffer: Buffer.concat([wavHeader(buf.length), buf]),
+        fileName: "chunk.wav",
+        appId, apiKey, apiSecret,
+        durationMs: CHUNK_SECONDS * 1000,
+      });
+      for (const s of segs) {
+        job.segments.push({ start_ms: s.start_ms + base, end_ms: s.end_ms + base, text: s.text });
+      }
+      job.chunks += 1;
+      job.asrError = null;
+
+      if (job.chunks % SCORE_EVERY === 0 && process.env.DEEPSEEK_KEY) {
+        try {
+          const report = await scoreLesson(
+            { meta: { durationMs: offset / 32 }, segments: job.segments },
+            process.env.DEEPSEEK_KEY,
+          );
+          job.scores.push({
+            at: Math.round(offset / 32000),
+            total: report.total,
+            coverage: report.coverage,
+            level: report.level?.label ?? null,
+          });
+        } catch (e) {
+          job.asrError = `评分失败: ${String(e.message || e).slice(0, 120)}`;
+        }
+      }
+    } catch (e) {
+      job.asrError = String(e.message || e).slice(0, 200);
+    } finally {
+      transcoding = false;
+    }
+  }, 15000);
 }
 
 export function startRecord({ url, name, maxSeconds = 3600 }) {
@@ -33,16 +152,16 @@ export function startRecord({ url, name, maxSeconds = 3600 }) {
   const safe = String(name || "record").replace(/[^\w\u4e00-\u9fa5-]+/g, "_").slice(0, 40);
   const file = path.join(DIR, `${id}_${safe}.mp4`);
 
-  const args = [
-    "-hide_banner", "-loglevel", "warning",
-    "-t", String(maxSeconds),
-    "-i", url,
-    "-c", "copy",
-    "-movflags", "+faststart",
-    "-y", file,
-  ];
-  const proc = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
-  const job = { id, name: name || safe, file, startedAt: Date.now(), proc, status: "recording", error: null };
+  const proc = spawn(
+    "ffmpeg",
+    ["-hide_banner", "-loglevel", "warning", "-t", String(maxSeconds), "-i", url,
+     "-c", "copy", "-movflags", "+faststart", "-y", file],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+  const job = {
+    id, name: name || safe, file, startedAt: Date.now(), proc,
+    status: "recording", error: null, chunks: 0, segments: [], scores: [],
+  };
   jobs.set(id, job);
 
   proc.stderr.on("data", (d) => {
@@ -53,8 +172,11 @@ export function startRecord({ url, name, maxSeconds = 3600 }) {
     job.status = code === 0 ? "done" : "failed";
     job.stoppedAt = Date.now();
     if (code !== 0 && !job.error) job.error = `ffmpeg exit ${code}`;
+    try { job.audioProc?.kill("SIGINT"); } catch {}
+    clearInterval(job.timer);
   });
 
+  startAudioPipeline(job, url);
   return { id, file, name: job.name };
 }
 
@@ -62,8 +184,9 @@ export function stopRecord(id) {
   const job = jobs.get(id);
   if (!job) return { ok: false, message: "任务不存在" };
   if (job.status === "recording") {
-    job.proc.kill("SIGINT"); // ffmpeg 收到 SIGINT 会正常收尾 moov
+    job.proc.kill("SIGINT");
     job.status = "stopping";
+    clearInterval(job.timer);
   }
   return { ok: true };
 }
