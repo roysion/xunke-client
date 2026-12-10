@@ -4,18 +4,59 @@ import '../app_state.dart';
 import 'room_page.dart';
 
 /// 在播教室列表（数据来自首页聚合的扫描明细）。
-class LiveRoomsPage extends StatelessWidget {
+class LiveRoomsPage extends StatefulWidget {
   const LiveRoomsPage({super.key, required this.rooms});
 
   final List<Map<String, dynamic>> rooms;
 
   @override
+  State<LiveRoomsPage> createState() => _LiveRoomsPageState();
+}
+
+class _LiveRoomsPageState extends State<LiveRoomsPage> {
+  String? _school;
+
+  @override
   Widget build(BuildContext context) {
+    final schools = <String>{
+      for (final r in widget.rooms) (r['school']?.toString() ?? ''),
+    }.where((e) => e.isNotEmpty).toList()
+      ..sort();
+    final rooms = _school == null
+        ? widget.rooms
+        : widget.rooms.where((r) => r['school']?.toString() == _school).toList();
+
     return Scaffold(
       appBar: AppBar(title: Text('在播教室（${rooms.length}）')),
-      body: rooms.isEmpty
-          ? const Center(child: Text('当前没有教室在直播', style: TextStyle(color: Colors.grey)))
-          : ListView.separated(
+      body: Column(
+        children: [
+          if (schools.length > 1)
+            SizedBox(
+              height: 44,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                children: [
+                  ChoiceChip(
+                    label: const Text('全部', style: TextStyle(fontSize: 12)),
+                    selected: _school == null,
+                    onSelected: (_) => setState(() => _school = null),
+                  ),
+                  for (final s in schools) ...[
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: Text(s, style: const TextStyle(fontSize: 12)),
+                      selected: _school == s,
+                      onSelected: (_) => setState(() => _school = s),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          Expanded(
+            child: rooms.isEmpty
+                ? const Center(child: Text('当前没有教室在直播', style: TextStyle(color: Colors.grey)))
+                : ListView.separated(
               itemCount: rooms.length,
               separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (_, i) {
@@ -40,6 +81,9 @@ class LiveRoomsPage extends StatelessWidget {
                 );
               },
             ),
+          ),
+        ],
+      ),
     );
   }
 }
