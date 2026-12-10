@@ -107,9 +107,11 @@ String fileNameOf(Map<String, dynamic> r) {
     final f = (t as Map)['file'];
     if (f is String && f.isNotEmpty) return f;
   }
+  // 与服务端保持完全一致：非法字符替换为 _，并截断到 40 字符
   final id = r['id']?.toString() ?? '';
   final name = r['name']?.toString() ?? '';
-  final safe = name.replaceAll(RegExp(r'[^\w\u4e00-\u9fa5-]+'), '_');
+  var safe = name.replaceAll(RegExp(r'[^\w\u4e00-\u9fa5-]+'), '_');
+  if (safe.length > 40) safe = safe.substring(0, 40);
   return '${id}_$safe.mp4';
 }
 
