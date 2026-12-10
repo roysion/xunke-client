@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 import '../app_state.dart';
+import 'report_page.dart';
 import 'room_page.dart';
 
 /// 在播教室列表（数据来自首页聚合的扫描明细）。
@@ -236,7 +237,45 @@ class _RecordsPageState extends State<RecordsPage> {
                             '${r['error'] != null ? ' · ${r['error']}' : ''}',
                             style: const TextStyle(fontSize: 12),
                           ),
-                          trailing: const Icon(Icons.play_circle_outline),
+                          trailing: IconButton(
+                            tooltip: '用这段录制生成报告',
+                            icon: const Icon(Icons.insights_outlined),
+                            onPressed: () async {
+                              try {
+                                final d = await api.recordDetail(r['id']?.toString() ?? '');
+                                final segs = ((d['segments'] as List?) ?? const [])
+                                    .map((e) => (e as Map).cast<String, dynamic>())
+                                    .toList();
+                                final marks = ((d['marks'] as List?) ?? const [])
+                                    .map((e) => (e as Map).cast<String, dynamic>())
+                                    .toList();
+                                if (!context.mounted) return;
+                                if (segs.isEmpty) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('这段录制还没有转写内容')),
+                                  );
+                                  return;
+                                }
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => ReportPage(
+                                      transcript: {
+                                        'meta': {'durationMs': 0},
+                                        'segments': segs,
+                                      },
+                                      marks: marks,
+                                      title: r['name']?.toString() ?? '课堂分析',
+                                    ),
+                                  ),
+                                );
+                              } catch (e) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('$e')),
+                                );
+                              }
+                            },
+                          ),
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) => _RecordPlayerPage(
