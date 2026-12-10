@@ -21,7 +21,7 @@ import { scoreLesson, engineAvailable } from "./analysis.mjs";
 import { roomQuality, clearQualityCache, roomSignals } from "./quality.mjs";
 import { homeSummary, clearSummaryCache } from "./summary.mjs";
 import { openRoom } from "./rooms.mjs";
-import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords } from "./record.mjs";
+import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords, recordDetail, loadPersistedRecords } from "./record.mjs";
 import { chatAboutLesson } from "./chat.mjs";
 import { readXlsx, rubricFromRows } from "./xlsx.mjs";
 import { schoolRoomHealth, clearHealthCache } from "./health.mjs";
@@ -38,6 +38,16 @@ const MAX_BODY = 64 * 1024 * 1024;
 const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
+const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
+const SERVER_VERSION = "0.16.0";
+const recentErrors = []; // 最近错误（状态页用）
+process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
+process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
+
+function noteError(msg) {
+  recentErrors.push({ at: new Date().toISOString(), msg: String(msg).slice(0, 200) });
+  if (recentErrors.length > 50) recentErrors.shift();
+}
 const asr = asrConfigFromEnv();
 
 function log(...args) {
@@ -108,10 +118,20 @@ function loginRateLimit(req) {
   return rec.count <= LOGIN_MAX;
 }
 
+function touchSession(req) {
+  const sid = sidFrom(req);
+  const s = sid ? sessions.get(sid) : null;
+  if (s) s.lastUsed = Date.now();
+}
+
 function requireSession(req, res) {
   if (process.env.BFF_ALLOW_ANONYMOUS === "1") return true;
   const sid = sidFrom(req);
-  if (sid && sessions.has(sid)) return true;
+  const s = sid ? sessions.get(sid) : null;
+  if (s) {
+    s.lastUsed = Date.now();
+    return true;
+  }
   sendJson(res, 401, { error: "会话无效或已过期" });
   return false;
 }
@@ -265,7 +285,7 @@ async function handle(req, res) {
     const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
     if (!body.url) return sendJson(res, 400, { error: "缺少 url" });
     try {
-      const r = startRecord({ url: body.url, name: body.name, maxSeconds: body.maxSeconds });
+      const r = startRecord({ url: body.url, name: body.name, maxSeconds: body.maxSeconds, owner: sidFrom(req) });
       log(`开始录制 ${r.id} → ${r.file}`);
       return sendJson(res, 200, { ok: true, ...r });
     } catch (e) {
@@ -275,7 +295,7 @@ async function handle(req, res) {
   if (p === "/record/stop" && req.method === "POST") {
     if (!requireSession(req, res)) return;
     const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    return sendJson(res, 200, stopRecord(body.id));
+    return sendJson(res, 200, stopRecord(body.id, sidFrom(req)));
   }
   // 录制打点
   if (p === "/record/mark" && req.method === "POST") {
@@ -337,6 +357,12 @@ async function handle(req, res) {
     return sendJson(res, 200, cleanupRecords());
   }
 
+  if (p === "/record/detail" && req.method === "GET") {
+    if (!requireSession(req, res)) return;
+    const d = recordDetail(url.searchParams.get("id") || "");
+    if (!d) return sendJson(res, 404, { error: "任务不存在（可能已重启）" });
+    return sendJson(res, 200, d);
+  }
   if (p === "/record/live" && req.method === "GET") {
     if (!requireSession(req, res)) return;
     const st = liveState(url.searchParams.get("id") || "");
@@ -392,6 +418,40 @@ async function handle(req, res) {
     } catch (e) {
       return sendJson(res, 502, { error: String(e.message || e) });
     }
+  }
+
+  // 服务状态（可观测性）
+  if (p === "/status" && req.method === "GET") {
+    if (!requireSession(req, res)) return;
+    const recs = listRecords();
+    const totalBytes = recs.reduce((a, b) => a + (b.bytes || 0), 0);
+    const now = Date.now();
+    const active = recs.filter((r) => r.status === "recording").length;
+    return sendJson(res, 200, {
+      uptime_s: Math.round(process.uptime()),
+      version: SERVER_VERSION,
+      platform: PLATFORM_BASE,
+      asr: asr.provider,
+      asrConfigured: !!(process.env.IFLYTEK_APPID && process.env.IFLYTEK_APIKEY),
+      llmConfigured: !!process.env.DEEPSEEK_KEY,
+      scoreBin: !!process.env.SCORE_BIN,
+      sessions: sessions.size,
+      sessionMaxAge_h: Math.round(SESSION_MAX_AGE_MS / 3600000),
+      records: { count: recs.length, recording: active, totalMb: Math.round(totalBytes / 1048576) },
+      retention: {
+        days: Number(process.env.RECORD_RETENTION_DAYS || 7),
+        maxGb: Number(process.env.RECORD_MAX_GB || 20),
+      },
+      recentErrors: recentErrors.slice(-10),
+      uptimeTip: new Date(now).toISOString(),
+    });
+  }
+
+  // 登出：丢弃会话
+  if (p === "/auth/logout" && req.method === "POST") {
+    const sid = sidFrom(req);
+    if (sid) sessions.delete(sid);
+    return sendJson(res, 200, { ok: true });
   }
 
   // 教室推流健康（每个教室能否拉到流）
@@ -465,6 +525,14 @@ async function main() {
     log("已预置 dev-session（BFF_SEED_TOKEN）");
   }
 
+  // 恢复历史录制元数据（转写/打点）
+  try {
+    const n = loadPersistedRecords();
+    if (n) log(`已恢复 ${n} 条历史录制元数据`);
+  } catch (e) {
+    log(`恢复录制元数据失败：${e.message}`);
+  }
+
   // 录制自动清理：启动时一次，之后每小时
   try {
     const r = cleanupRecords();
@@ -475,6 +543,14 @@ async function main() {
   setInterval(() => {
     try { cleanupRecords(); } catch {}
   }, 3600_000).unref?.();
+
+  // 会话过期清理：避免长期占用与串号
+  setInterval(() => {
+    const now = Date.now();
+    for (const [sid, s] of sessions) {
+      if (now - (s.lastUsed || s.createdAt || 0) > SESSION_MAX_AGE_MS) sessions.delete(sid);
+    }
+  }, 600_000).unref?.();
 
   const handler = (req, res) => {
     handle(req, res).catch((e) => {
