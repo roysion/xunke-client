@@ -11,12 +11,12 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.18.0';
+const String kAppVersion = '0.19.0';
 
-const String kAccessToken = String.fromEnvironment(
-  'BFF_ACCESS_TOKEN',
-  defaultValue: '56cd2b9cb19a83f52131bb1b7b6744a816a5ac5b',
-);
+/// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
+/// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
+/// CI：使用仓库 Secret BFF_ACCESS_TOKEN。
+const String kAccessToken = String.fromEnvironment('BFF_ACCESS_TOKEN');
 class ApiClient {
   ApiClient({
     required this.baseUrl,
