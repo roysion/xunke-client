@@ -338,7 +338,6 @@ export function recordDetail(id) {
 export function deleteRecord(id, owner = null) {
   const j = jobs.get(id);
   const target = j ? j.file : null;
-  if (j && owner && j.owner && j.owner !== owner) return { ok: false, message: "不是本人发起的录制" };
   if (j && j.status === "recording") {
     for (const t of j.tracks || []) {
       try { t.proc.kill("SIGINT"); } catch {}
