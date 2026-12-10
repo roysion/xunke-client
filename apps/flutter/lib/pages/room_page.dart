@@ -38,6 +38,7 @@ class _RoomPageState extends State<RoomPage> {
   String? _error;
   int _main = 0; // 主画面在 _streams 中的下标
   int? _audioNo; // 当前选用的音频信号号（12/13）
+  List<Map<String, dynamic>> _signals = const []; // 各路画面健康
   String? _recordId;
   int _recordSec = 0;
   Timer? _recTimer;
@@ -153,6 +154,7 @@ class _RoomPageState extends State<RoomPage> {
         audio = 12;
       }
       setState(() {
+        _signals = sig;
         _audioNo = audio;
       });
     } catch (_) {
@@ -164,8 +166,10 @@ class _RoomPageState extends State<RoomPage> {
     final streams = _streams ?? const [];
     if (index >= streams.length) return true;
     final no = (streams[index]['streamNo'] as num?)?.toInt();
+    final probed = _signals.isNotEmpty;
+    if (!probed) return index != _main; // 探测失败：只让主画面出声，避免叠加
     if (no == 20) return false; // 电脑画面音频始终保留
-    if (_audioNo == null) return index != _main; // 未探测到：只主画面出声
+    if (_audioNo == null) return index != _main; // 没有任何画面正常：保留主画面
     return no != _audioNo;
   }
 
@@ -596,7 +600,20 @@ class _RoomPageState extends State<RoomPage> {
     );
     if (ok != true) return;
     try {
-      final r = await api.startRecord(url, widget.room['name']?.toString() ?? '课堂录制');
+      final streams = _streams ?? const [];
+      final urls = streams
+          .map((x) => {
+                'no': (x['streamNo'] as num?)?.toInt() ?? 0,
+                'label': _label(x),
+                'url': _hls(x) ?? _flv(x) ?? '',
+              })
+          .where((x) => (x['url'] as String).isNotEmpty)
+          .toList();
+      final r = await api.startRecord(
+        url,
+        widget.room['name']?.toString() ?? '课堂录制',
+        urls: urls.length > 1 ? urls : null,
+      );
       if (!mounted) return;
       setState(() {
         _recordId = r['id']?.toString();
