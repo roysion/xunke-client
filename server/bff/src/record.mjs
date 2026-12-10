@@ -22,6 +22,48 @@ function ensureDir() {
   fs.mkdirSync(DIR, { recursive: true });
 }
 
+/** 把任务元数据写成 sidecar，服务重启后仍能查转写与打点。 */
+function persist(job) {
+  try {
+    const meta = {
+      id: job.id,
+      name: job.name,
+      status: job.status,
+      startedAt: job.startedAt,
+      stoppedAt: job.stoppedAt,
+      marks: job.marks,
+      segments: job.segments,
+      scores: job.scores,
+      owner: job.owner,
+    };
+    fs.writeFileSync(`${job.file}.json`, JSON.stringify(meta), "utf8");
+  } catch {}
+}
+
+/** 启动时从 sidecar 恢复历史任务（不含进行中的进程）。 */
+export function loadPersistedRecords() {
+  ensureDir();
+  let n = 0;
+  for (const f of fs.readdirSync(DIR)) {
+    if (!f.endsWith(".mp4.json")) continue;
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(DIR, f), "utf8"));
+      if (!meta.id || jobs.has(meta.id)) continue;
+      jobs.set(meta.id, {
+        ...meta,
+        file: path.join(DIR, f.replace(/\.json$/, "")),
+        status: meta.status === "recording" ? "interrupted" : meta.status,
+        segments: meta.segments || [],
+        marks: meta.marks || [],
+        scores: meta.scores || [],
+        chunks: Math.ceil((meta.segments || []).length / 3),
+      });
+      n += 1;
+    } catch {}
+  }
+  return n;
+}
+
 function wavHeader(pcmLength) {
   const h = Buffer.alloc(44);
   h.write("RIFF", 0);
@@ -94,6 +136,7 @@ export function listRecords() {
     bytes: fs.existsSync(j.file) ? fs.statSync(j.file).size : 0,
     chunks: j.chunks,
     marks: j.marks.length,
+    owner: j.owner,
     error: j.error,
   }));
 }
@@ -104,6 +147,7 @@ export function markRecord(id, label) {
   if (!j) return { ok: false, message: "任务不存在" };
   const at = Math.max(0, Math.round((Date.now() - j.startedAt) / 1000));
   j.marks.push({ at, label });
+  persist(j);
   return { ok: true, at };
 }
 
@@ -175,6 +219,7 @@ function startAudioPipeline(job, url) {
       }
       job.chunks += 1;
       job.asrError = null;
+      persist(job);
 
       if (job.chunks % SCORE_EVERY === 0 && process.env.DEEPSEEK_KEY) {
         try {
@@ -200,8 +245,12 @@ function startAudioPipeline(job, url) {
   }, 15000);
 }
 
-export function startRecord({ url, name, maxSeconds = 3600 }) {
+export function startRecord({ url, name, maxSeconds = 3600, owner = null }) {
   ensureDir();
+  if (owner) {
+    const mine = [...jobs.values()].filter((j) => j.owner === owner && j.status === "recording").length;
+    if (mine >= 2) throw new Error("同一会话最多同时 2 路录制");
+  }
   const id = `rec_${Date.now()}`;
   const safe = String(name || "record").replace(/[^\w\u4e00-\u9fa5-]+/g, "_").slice(0, 40);
   const file = path.join(DIR, `${id}_${safe}.mp4`);
@@ -214,7 +263,7 @@ export function startRecord({ url, name, maxSeconds = 3600 }) {
   );
   const job = {
     id, name: name || safe, file, startedAt: Date.now(), proc,
-    status: "recording", error: null, chunks: 0, segments: [], scores: [], marks: [],
+    status: "recording", error: null, chunks: 0, segments: [], scores: [], marks: [], owner,
   };
   jobs.set(id, job);
 
@@ -228,15 +277,38 @@ export function startRecord({ url, name, maxSeconds = 3600 }) {
     if (code !== 0 && !job.error) job.error = `ffmpeg exit ${code}`;
     try { job.audioProc?.kill("SIGINT"); } catch {}
     clearInterval(job.timer);
+    persist(job);
   });
 
   startAudioPipeline(job, url);
   return { id, file, name: job.name };
 }
 
-export function stopRecord(id) {
+export function recordDetail(id) {
+  const j = jobs.get(id);
+  if (!j) {
+    // 任务已不在内存（如服务重启）：退回磁盘信息
+    return null;
+  }
+  return {
+    id: j.id,
+    name: j.name,
+    status: j.status,
+    startedAt: j.startedAt,
+    stoppedAt: j.stoppedAt,
+    marks: j.marks,
+    segments: j.segments,
+    scores: j.scores,
+    owner: j.owner,
+  };
+}
+
+export function stopRecord(id, owner = null) {
   const job = jobs.get(id);
   if (!job) return { ok: false, message: "任务不存在" };
+  if (owner && job.owner && job.owner !== owner) {
+    return { ok: false, message: "不是本人发起的录制" };
+  }
   if (job.status === "recording") {
     job.proc.kill("SIGINT");
     job.status = "stopping";
