@@ -1,3 +1,5 @@
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
@@ -18,6 +20,7 @@ class ReportPage extends StatefulWidget {
     this.title = '课堂分析',
     this.record,
     this.rubric,
+    this.marks = const [],
   });
 
   final Map<String, dynamic>? transcript;
@@ -26,6 +29,9 @@ class ReportPage extends StatefulWidget {
 
   /// 自定义量表（null = 服务端内置六维）
   final Map<String, dynamic>? rubric;
+
+  /// 课堂事件打点（{at: 秒, label: 名称}）
+  final List<Map<String, dynamic>> marks;
 
   @override
   State<ReportPage> createState() => _ReportPageState();
@@ -201,6 +207,38 @@ class _ReportPageState extends State<ReportPage> {
               ),
             ),
           ),
+        if (widget.marks.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('课堂事件时间轴', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  ...widget.marks.map((m) {
+                    final at = (m['at'] as num?)?.toInt() ?? 0;
+                    final mm = (at ~/ 60).toString().padLeft(2, '0');
+                    final ss = (at % 60).toString().padLeft(2, '0');
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.circle, size: 6, color: Colors.green),
+                          const SizedBox(width: 8),
+                          Text('$mm:$ss', style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
+                          const SizedBox(width: 10),
+                          Text(m['label']?.toString() ?? '', style: const TextStyle(fontSize: 13)),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+        ],
         if (widget.transcript != null) const SizedBox(height: 8),
         ...dims.map((d) => _dimensionCard(context, (d as Map).cast<String, dynamic>())),
       ],
