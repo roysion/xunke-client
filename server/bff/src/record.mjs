@@ -40,6 +40,49 @@ function wavHeader(pcmLength) {
   return h;
 }
 
+/**
+ * 自动清理：按保留天数 + 总容量上限删除旧录制。
+ * 环境变量：RECORD_RETENTION_DAYS（默认 7）、RECORD_MAX_GB（默认 20）。
+ */
+export function cleanupRecords({ retentionDays, maxGb } = {}) {
+  ensureDir();
+  const days = Number(retentionDays ?? process.env.RECORD_RETENTION_DAYS ?? 7);
+  const maxBytes = Number(maxGb ?? process.env.RECORD_MAX_GB ?? 20) * 1024 ** 3;
+  const cutoff = Date.now() - days * 86400_000;
+
+  const files = fs.readdirSync(DIR)
+    .map((f) => {
+      const p = path.join(DIR, f);
+      try {
+        const st = fs.statSync(p);
+        return st.isFile() ? { path: p, size: st.size, mtime: st.mtimeMs, name: f } : null;
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+
+  const removed = [];
+  // 先按时间清理
+  for (const f of files.slice()) {
+    if (f.mtime < cutoff && !f.name.endsWith(".json")) {
+      try { fs.unlinkSync(f.path); removed.push(f.name); } catch {}
+      files.splice(files.indexOf(f), 1);
+    }
+  }
+  // 再按总容量清理（从旧到新）
+  let total = files.reduce((a, b) => a + b.size, 0);
+  for (const f of files.sort((a, b) => a.mtime - b.mtime)) {
+    if (total <= maxBytes) break;
+    try {
+      fs.unlinkSync(f.path);
+      total -= f.size;
+      removed.push(f.name);
+    } catch {}
+  }
+  return { removed: removed.length, removedNames: removed.slice(0, 20), retentionDays: days, maxGb };
+}
+
 export function listRecords() {
   ensureDir();
   return [...jobs.values()].map((j) => ({
@@ -50,8 +93,18 @@ export function listRecords() {
     stoppedAt: j.stoppedAt,
     bytes: fs.existsSync(j.file) ? fs.statSync(j.file).size : 0,
     chunks: j.chunks,
+    marks: j.marks.length,
     error: j.error,
   }));
+}
+
+/** 录制中的课堂事件打点（提问/讨论/演示…）。 */
+export function markRecord(id, label) {
+  const j = jobs.get(id);
+  if (!j) return { ok: false, message: "任务不存在" };
+  const at = Math.max(0, Math.round((Date.now() - j.startedAt) / 1000));
+  j.marks.push({ at, label });
+  return { ok: true, at };
 }
 
 export function liveState(id) {
@@ -62,6 +115,7 @@ export function liveState(id) {
     status: j.status,
     startedAt: j.startedAt,
     chunks: j.chunks,
+    marks: j.marks,
     segments: j.segments.slice(-40),
     scores: j.scores.slice(-5),
     asrError: j.asrError,
@@ -160,7 +214,7 @@ export function startRecord({ url, name, maxSeconds = 3600 }) {
   );
   const job = {
     id, name: name || safe, file, startedAt: Date.now(), proc,
-    status: "recording", error: null, chunks: 0, segments: [], scores: [],
+    status: "recording", error: null, chunks: 0, segments: [], scores: [], marks: [],
   };
   jobs.set(id, job);
 
