@@ -28,6 +28,7 @@ class _RoomsPageState extends State<RoomsPage> {
   bool _onlyLive = false;
   bool _onlyStreaming = false;
   Map<String, bool> _health = const {}; // equipmentId -> streamOk
+  String? _authError;
 
   @override
   void initState() {
@@ -86,10 +87,13 @@ class _RoomsPageState extends State<RoomsPage> {
       try {
         final h = await api.roomHealth(sid);
         if (!mounted) return;
+        final list = ((h['rooms'] as List?) ?? const []);
         setState(() {
           _health = {
-            for (final r in h) (r['id']?.toString() ?? ''): r['streamOk'] == true,
+            for (final r in list)
+              ((r as Map)['id']?.toString() ?? ''): r['streamOk'] == true,
           };
+          _authError = h['authError']?.toString();
         });
       } catch (_) {}
     } catch (e) {
@@ -225,6 +229,18 @@ class _RoomsPageState extends State<RoomsPage> {
     if (rooms.isEmpty) {
       return Column(
         children: [
+          if (_authError != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text('推流状态获取失败：$_authError',
+                  style: const TextStyle(fontSize: 12)),
+            ),
           _liveBar(all.length, liveCount, streamCount),
           Expanded(
             child: Center(
@@ -242,7 +258,19 @@ class _RoomsPageState extends State<RoomsPage> {
         final cols = c.maxWidth > 1100 ? 4 : (c.maxWidth > 700 ? 3 : 2);
         return Column(
           children: [
-            _liveBar(all.length, liveCount, streamCount),
+            if (_authError != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text('推流状态获取失败：$_authError',
+                  style: const TextStyle(fontSize: 12)),
+            ),
+          _liveBar(all.length, liveCount, streamCount),
             Expanded(
               child: GridView.builder(
           padding: const EdgeInsets.all(12),
