@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.15.0';
+const String kAppVersion = '0.16.0';
 
 const String kAccessToken = String.fromEnvironment(
   'BFF_ACCESS_TOKEN',
@@ -274,6 +274,38 @@ class ApiClient {
     final body = jsonDecode(utf8.decode(res.bodyBytes));
     if (res.statusCode != 200) throw ApiException('清理失败');
     return (body as Map).cast<String, dynamic>();
+  }
+
+  /// 录制详情（含打点与转写）
+  Future<Map<String, dynamic>> recordDetail(String id) async {
+    final res = await _http
+        .get(
+          Uri.parse('$baseUrl/record/detail').replace(queryParameters: {'id': id}),
+          headers: _auth,
+        )
+        .timeout(const Duration(seconds: 30));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) throw ApiException((body as Map)['error']?.toString() ?? '获取失败');
+    return (body as Map).cast<String, dynamic>();
+  }
+
+  /// 服务状态
+  Future<Map<String, dynamic>> serverStatus() async {
+    final res = await _http
+        .get(Uri.parse('$baseUrl/status'), headers: _auth)
+        .timeout(const Duration(seconds: 20));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) throw ApiException((body as Map)['error']?.toString() ?? '获取状态失败');
+    return (body as Map).cast<String, dynamic>();
+  }
+
+  /// 退出登录（丢弃服务端会话）
+  Future<void> logout() async {
+    try {
+      await _http
+          .post(Uri.parse('$baseUrl/auth/logout'), headers: _auth)
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {}
   }
 
   /// 录制文件地址
