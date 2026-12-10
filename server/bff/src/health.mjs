@@ -35,7 +35,12 @@ export async function schoolRoomHealth(client, schoolId) {
         signals = s.streams.length;
         streamOk = s.ok || (state !== null && state !== 0);
         if (!st.success && !s.ok) {
-          if (/凭证失效|权限不足/.test(st.message || "")) authError = st.message;
+          const msg = st.message || "";
+          if (/凭证失效|权限不足|重新登录/.test(msg)) {
+            authError = msg;
+          } else if (!msg) {
+            authError = authError || "平台未返回设备状态（登录可能已失效）";
+          }
         }
       } catch {
         streamOk = false;
