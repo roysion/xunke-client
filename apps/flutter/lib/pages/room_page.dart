@@ -230,70 +230,137 @@ class _RoomPageState extends State<RoomPage> {
         ),
       );
 
-  Widget _smallTile(int index) {
-    return Draggable<int>(
-      data: index,
-      feedback: Material(
-        color: Colors.transparent,
-        child: SizedBox(width: 220, height: 124, child: _player(index)),
-      ),
-      childWhenDragging: Opacity(opacity: 0.3, child: _player(index)),
-      child: GestureDetector(
-        onTap: () => setState(() => _main = index),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [_player(index), _titleOverlay(index)],
-        ),
+
+
+  /// 三路同屏：左大右二。所有播放器常驻（只改位置），切换画面不重新拉流。
+  Widget _threeUp() {
+    final streams = _streams ?? const [];
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final gap = 6.0;
+          final smallW = (c.maxWidth - gap) / 3;
+          final bigW = c.maxWidth - smallW - gap;
+          final smallH = (c.maxHeight - gap) / 2;
+
+          final others = List<int>.generate(streams.length, (i) => i)
+              .where((i) => i != _main)
+              .toList();
+
+          final rects = <int, Rect>{
+            _main: Rect.fromLTWH(0, 0, bigW, c.maxHeight),
+          };
+          for (var k = 0; k < others.length; k++) {
+            rects[others[k]] = Rect.fromLTWH(bigW + gap, k * (smallH + gap), smallW, smallH);
+          }
+
+          return Stack(
+            children: [
+              for (var i = 0; i < streams.length; i++)
+                AnimatedPositioned(
+                  key: ValueKey('pos_$i'),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOut,
+                  left: rects[i]!.left,
+                  top: rects[i]!.top,
+                  width: rects[i]!.width,
+                  height: rects[i]!.height,
+                  child: GestureDetector(
+                    onTap: i == _main ? null : () => setState(() => _main = i),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _player(i, big: i == _main),
+                        _titleOverlay(i),
+                        if (i != _main)
+                          const IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border.fromBorderSide(
+                                  BorderSide(color: Colors.white24, width: 1),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _threeUp() {
-    final streams = _streams ?? const [];
-    final others = List<int>.generate(streams.length, (i) => i).where((i) => i != _main).toList();
+  /// 当前量表的维度概要（每维一行，60 秒在"优点/待改进"间切换）
+  List<Map<String, dynamic>> get _dimRows {
+    final scores = ((_live?['scores'] as List?) ?? const []);
+    if (scores.isEmpty) return const [];
+    final last = (scores.last as Map);
+    return ((last['dimensions'] as List?) ?? const [])
+        .map((e) => (e as Map).cast<String, dynamic>())
+        .toList();
+  }
 
-    return AspectRatio(
-      aspectRatio: 16 / 9,
-      child: Row(
-        children: [
-          Expanded(
-            flex: 2,
-            child: DragTarget<int>(
-              onAcceptWithDetails: (d) {
-                final idx = d.data;
-                if (idx != _main) setState(() => _main = idx);
-              },
-              builder: (context, candidate, rejected) => Stack(
-                fit: StackFit.expand,
-                children: [
-                  _player(_main, big: true),
-                  _titleOverlay(_main),
-                  if (candidate.isNotEmpty)
-                    IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          border: Border.all(color: Colors.greenAccent, width: 3),
-                          borderRadius: BorderRadius.circular(12),
+  bool get _showGood => (_recordSec ~/ 60).isEven;
+
+  Widget _dimSummary() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(_showGood ? '优点' : '待改进',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: _showGood ? Colors.green : Colors.redAccent,
+                    )),
+                const Spacer(),
+                Text(_showGood ? '${60 - _recordSec % 60}s 后切换' : '${60 - _recordSec % 60}s 后切换',
+                    style: const TextStyle(fontSize: 10, color: Colors.grey)),
+              ],
+            ),
+            const SizedBox(height: 4),
+            ..._dimRows.map((d) {
+              final name = d['name']?.toString() ?? '';
+              final score = (d['score'] as num?)?.toDouble();
+              final ok = score != null && score >= 80;
+              final showGoodRow = _showGood == ok;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 64,
+                      child: Text(name, style: const TextStyle(fontSize: 12)),
+                    ),
+                    SizedBox(
+                      width: 32,
+                      child: Text(score == null ? '—' : score.toStringAsFixed(0),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    ),
+                    Expanded(
+                      child: Text(
+                        showGoodRow
+                            ? (ok ? '表现良好，可保持' : '有亮点，但仍可提升')
+                            : (ok ? '' : '本段证据偏弱，建议关注'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: showGoodRow ? Colors.green : Colors.redAccent,
                         ),
                       ),
                     ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            flex: 1,
-            child: Column(
-              children: [
-                for (var i = 0; i < others.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 6),
-                  Expanded(child: _smallTile(others[i])),
-                ],
-              ],
-            ),
-          ),
-        ],
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
       ),
     );
   }
@@ -352,15 +419,19 @@ class _RoomPageState extends State<RoomPage> {
                       ))
                   .toList(),
             ),
+            if (_dimRows.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              _dimSummary(),
+            ],
             if (segs.isNotEmpty) ...[
               const SizedBox(height: 6),
               const Text('实时字幕', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               SizedBox(
-                height: 96,
+                height: 54,
                 child: ListView(
                   children: segs.reversed
-                      .take(8)
+                      .take(3)
                       .map((t) => Padding(
                             padding: const EdgeInsets.symmetric(vertical: 2),
                             child: Text(t, style: const TextStyle(fontSize: 12)),
