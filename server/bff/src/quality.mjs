@@ -68,10 +68,8 @@ export async function roomQuality(client, schoolId) {
   const results = await pool(rooms, 6, async (room) => {
     let streams = [];
     try {
-      const s = await client.json(
-        `edu-live/protect/recordEquipment/stream?recordEquipmentId=${room.id}&schoolId=0&targetSchoolId=${schoolId}`,
-      );
-      streams = s.data || [];
+      const s = await fetchStreams(client, room.id, schoolId);
+      streams = s.streams;
     } catch {
       streams = [];
     }
@@ -101,10 +99,8 @@ export async function roomQuality(client, schoolId) {
 export async function roomSignals(client, equipmentId, schoolId = "0") {
   let streams = [];
   try {
-    const s = await client.json(
-      `edu-live/protect/recordEquipment/stream?recordEquipmentId=${equipmentId}&schoolId=0&targetSchoolId=${schoolId}`,
-    );
-    streams = s.data || [];
+    const s = await fetchStreams(client, equipmentId, schoolId);
+    streams = s.streams;
   } catch {
     streams = [];
   }
