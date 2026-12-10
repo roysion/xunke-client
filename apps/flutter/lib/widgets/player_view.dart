@@ -18,12 +18,14 @@ class PlayerView extends StatefulWidget {
     required this.url,
     this.fallbackUrl,
     this.autoplay = true,
+    this.muted = false,
     this.onState,
   });
 
   final String url;
   final String? fallbackUrl;
   final bool autoplay;
+  final bool muted;
   final void Function(String state)? onState;
 
   @override
@@ -78,6 +80,7 @@ class _PlayerViewState extends State<PlayerView> {
     _stallTimer = Timer(const Duration(seconds: 8), () {
       if (mounted && !_playing) _tryFallback('8 秒未出画面');
     });
+    _player.setVolume(widget.muted ? 0 : 100);
     _player.open(Media(url), play: widget.autoplay);
     widget.onState?.call('opening $url');
   }
@@ -96,6 +99,8 @@ class _PlayerViewState extends State<PlayerView> {
     if (old.url != widget.url) {
       _triedFallback = false;
       _open(widget.url);
+    } else if (old.muted != widget.muted) {
+      _player.setVolume(widget.muted ? 0 : 100);
     }
   }
 
