@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -34,6 +35,13 @@ class _RoomPageState extends State<RoomPage> {
   bool _loading = false;
   String? _error;
   int _main = 0; // 主画面在 _streams 中的下标
+  List<Map<String, dynamic>>? _signals; // 各路画面健康（用于选音频源）
+  int? _audioNo; // 当前选用的音频信号号（12/13）
+  String? _recordId;
+  int _recordSec = 0;
+  Timer? _recTimer;
+  Map<String, dynamic>? _live;
+  Timer? _liveTimer;
 
   static const _labels = {12: '教师画面', 13: '学生区', 20: '电脑画面'};
 
@@ -44,6 +52,54 @@ class _RoomPageState extends State<RoomPage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _recTimer?.cancel();
+    _liveTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startRecPolling() {
+    _recTimer?.cancel();
+    _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _recordSec++);
+    });
+    _liveTimer?.cancel();
+    _liveTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      final id = _recordId;
+      if (id == null) return;
+      try {
+        final st = await api.recordLive(id);
+        if (!mounted) return;
+        setState(() => _live = st);
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _stopRecord() async {
+    final id = _recordId;
+    _recTimer?.cancel();
+    _liveTimer?.cancel();
+    setState(() => _recordId = null);
+    if (id != null) {
+      try {
+        await api.stopRecord(id);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('录制已停止，可在「录制记录」查看'),
+        action: SnackBarAction(
+          label: '查看',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const RecordsPage()),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -71,6 +127,7 @@ class _RoomPageState extends State<RoomPage> {
         _loading = false;
         _main = 0;
       });
+      _probeSignals();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -78,6 +135,38 @@ class _RoomPageState extends State<RoomPage> {
         _loading = false;
       });
     }
+  }
+
+  /// 探测各路画面，决定用哪一路的音频。
+  /// 规则：学生画面正常用学生音频；否则教师画面正常用教师音频；电脑画面始终出声。
+  Future<void> _probeSignals() async {
+    try {
+      final sig = await api.roomSignals(_equipmentId);
+      if (!mounted) return;
+      int? audio;
+      final sp = sig.where((x) => x['no'] == 13).toList();
+      final tp = sig.where((x) => x['no'] == 12).toList();
+      if (sp.isNotEmpty && sp.first['ok'] == true) {
+        audio = 13;
+      } else if (tp.isNotEmpty && tp.first['ok'] == true) {
+        audio = 12;
+      }
+      setState(() {
+        _signals = sig;
+        _audioNo = audio;
+      });
+    } catch (_) {
+      // 探测失败不影响播放，默认用主画面音频
+    }
+  }
+
+  bool _isMuted(int index) {
+    final streams = _streams ?? const [];
+    if (index >= streams.length) return true;
+    final no = (streams[index]['streamNo'] as num?)?.toInt();
+    if (no == 20) return false; // 电脑画面音频始终保留
+    if (_audioNo == null) return index != _main; // 未探测到：只主画面出声
+    return no != _audioNo;
   }
 
   String _label(Map<String, dynamic> s) {
@@ -108,11 +197,12 @@ class _RoomPageState extends State<RoomPage> {
       child: ColoredBox(
         color: Colors.black,
         child: shouldUseNativePlayer(url)
-            ? NativeHlsView(key: ValueKey('n_$url'), url: url)
+            ? NativeHlsView(key: ValueKey('n_$url'), url: url, muted: _isMuted(index))
             : PlayerView(
                 key: ValueKey('m_$url'),
                 url: url,
                 fallbackUrl: _flv(s),
+                muted: _isMuted(index),
               ),
       ),
     );
@@ -200,6 +290,63 @@ class _RoomPageState extends State<RoomPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _recordingBanner() {
+    final segs = ((_live?['segments'] as List?) ?? const [])
+        .map((e) => (e as Map)['text']?.toString() ?? '')
+        .toList();
+    final scores = ((_live?['scores'] as List?) ?? const []);
+    final last = scores.isNotEmpty ? (scores.last as Map) : null;
+    final mm = (_recordSec ~/ 60).toString().padLeft(2, '0');
+    final ss = (_recordSec % 60).toString().padLeft(2, '0');
+
+    return Card(
+      color: Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.25),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.fiber_manual_record, color: Colors.red, size: 16),
+                const SizedBox(width: 6),
+                Text('录制中 $mm:$ss', style: const TextStyle(fontWeight: FontWeight.w600)),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: _stopRecord,
+                  icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                  label: const Text('停止'),
+                ),
+              ],
+            ),
+            Text(
+              '已转写 ${(_live?['chunks'] ?? 0)} 段'
+              '${last != null ? ' · 最近评分 ${last['total'] ?? '—'}（覆盖率 ${last['coverage']}%）' : ''}',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            if (segs.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              const Text('实时字幕', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              SizedBox(
+                height: 96,
+                child: ListView(
+                  children: segs.reversed
+                      .take(8)
+                      .map((t) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Text(t, style: const TextStyle(fontSize: 12)),
+                          ))
+                      .toList(),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -297,6 +444,7 @@ class _RoomPageState extends State<RoomPage> {
               }),
             ),
           const SizedBox(height: 12),
+          if (_recordId != null) _recordingBanner() else
           Row(
             children: [
               Expanded(
@@ -449,17 +597,12 @@ class _RoomPageState extends State<RoomPage> {
     try {
       final r = await api.startRecord(url, widget.room['name']?.toString() ?? '课堂录制');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('录制已开始：${r['name']}'),
-          action: SnackBarAction(
-            label: '录制记录',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const RecordsPage()),
-            ),
-          ),
-        ),
-      );
+      setState(() {
+        _recordId = r['id']?.toString();
+        _recordSec = 0;
+        _live = null;
+      });
+      _startRecPolling();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('录制失败：$e')));
