@@ -2,6 +2,8 @@
 //
 // 用 recordEquipment/stream 探一次（轻量，不解码），60 秒缓存。
 
+import { fetchStreams } from "./streams.mjs";
+
 const cache = new Map(); // schoolId -> {at, data}
 const TTL = 60_000;
 
@@ -14,6 +16,7 @@ export async function schoolRoomHealth(client, schoolId) {
   );
   const rooms = eqRes.data || [];
 
+  let authError = null;
   const out = [];
   const queue = [...rooms];
   const worker = async () => {
@@ -22,11 +25,12 @@ export async function schoolRoomHealth(client, schoolId) {
       let streamOk = false;
       let signals = 0;
       try {
-        const s = await client.json(
-          `edu-live/protect/recordEquipment/stream?recordEquipmentId=${r.id}&schoolId=0&targetSchoolId=${schoolId}`,
-        );
-        signals = (s.data || []).length;
-        streamOk = s.success === true && signals > 0;
+        const s = await fetchStreams(client, r.id, schoolId);
+        signals = s.streams.length;
+        streamOk = s.ok;
+        if (!s.ok && s.attempts.every((a) => /凭证失效|权限不足/.test(a.msg || ""))) {
+          authError = s.attempts[0]?.msg || "登录状态异常";
+        }
       } catch {
         streamOk = false;
       }
@@ -35,7 +39,7 @@ export async function schoolRoomHealth(client, schoolId) {
   };
   await Promise.all(Array.from({ length: 6 }, worker));
 
-  const data = { schoolId, rooms: out, at: Date.now() };
+  const data = { schoolId, rooms: out, authError, at: Date.now() };
   cache.set(schoolId, { at: Date.now(), data });
   return data;
 }
