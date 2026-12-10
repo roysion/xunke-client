@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'package:file_picker/file_picker.dart';
+
 import '../app_state.dart';
+import '../report_store.dart';
 
 /// 报告 AI 对话：以本次课堂转写为上下文回答问题。
 class ReportChatPage extends StatefulWidget {
@@ -17,6 +20,7 @@ class _ReportChatPageState extends State<ReportChatPage> {
   final _scroll = ScrollController();
   final List<Map<String, String>> _msgs = [];
   bool _busy = false;
+  final List<Map<String, String>> _attachments = []; // {name, text}
 
   static const _presets = [
     '这节课的提问质量怎么样？',
@@ -32,6 +36,46 @@ class _ReportChatPageState extends State<ReportChatPage> {
     super.dispose();
   }
 
+  Future<void> _attach() async {
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['txt', 'md', 'csv', 'json', 'log'],
+      );
+      if (files.isEmpty) return;
+      final f = files.first;
+      final bytes = await f.readAsBytes();
+      final text = String.fromCharCodes(bytes);
+      if (!mounted) return;
+      setState(() => _attachments.add({'name': f.name, 'text': text}));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('附件读取失败：$e')));
+    }
+  }
+
+  Future<void> _export() async {
+    if (_msgs.isEmpty) return;
+    final buf = StringBuffer();
+    for (final m in _msgs) {
+      buf.writeln(m['role'] == 'user' ? '问：${m['text']}' : '答：${m['text']}');
+    }
+    await ReportStore.save(ReportRecord(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      title: 'AI 对话记录 ${DateTime.now().month}/${DateTime.now().day}',
+      createdAt: DateTime.now(),
+      total: null,
+      coverage: 0,
+      level: '对话',
+      dimensions: const [],
+      transcript: widget.transcript,
+    ));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已保存到报告历史')),
+    );
+  }
+
   Future<void> _send(String q) async {
     if (q.trim().isEmpty || _busy) return;
     setState(() {
@@ -41,7 +85,11 @@ class _ReportChatPageState extends State<ReportChatPage> {
     _input.clear();
     _scrollBottom();
     try {
-      final answer = await api.chatReport(transcript: widget.transcript, question: q.trim());
+      final attachText = _attachments
+          .map((a) => '【附件 ${a['name']}】\n${a['text']}')
+          .join('\n\n');
+      final question = attachText.isEmpty ? q.trim() : '$q.trim()\n\n$attachText';
+      final answer = await api.chatReport(transcript: widget.transcript, question: question);
       if (!mounted) return;
       setState(() => _msgs.add({'role': 'ai', 'text': answer}));
     } catch (e) {
@@ -110,6 +158,19 @@ class _ReportChatPageState extends State<ReportChatPage> {
                     },
                   ),
           ),
+          if (_attachments.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Wrap(
+                spacing: 6,
+                children: _attachments
+                    .map((a) => Chip(
+                          label: Text(a['name']!, style: const TextStyle(fontSize: 11)),
+                          onDeleted: () => setState(() => _attachments.remove(a)),
+                        ))
+                    .toList(),
+              ),
+            ),
           if (_busy) const LinearProgressIndicator(minHeight: 2),
           SafeArea(
             child: Padding(
@@ -127,7 +188,17 @@ class _ReportChatPageState extends State<ReportChatPage> {
                       onSubmitted: _send,
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: '添加文本附件',
+                    onPressed: _attach,
+                    icon: const Icon(Icons.attach_file),
+                  ),
+                  IconButton(
+                    tooltip: '导出对话到报告历史',
+                    onPressed: _msgs.isEmpty ? null : _export,
+                    icon: const Icon(Icons.save_alt),
+                  ),
+                  const SizedBox(width: 4),
                   IconButton.filled(
                     onPressed: _busy ? null : () => _send(_input.text),
                     icon: const Icon(Icons.send),
