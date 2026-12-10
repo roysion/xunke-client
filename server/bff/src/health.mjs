@@ -2,7 +2,7 @@
 //
 // 用 recordEquipment/stream 探一次（轻量，不解码），60 秒缓存。
 
-import { fetchStreams } from "./streams.mjs";
+import { fetchStreams, fetchStatus } from "./streams.mjs";
 
 const cache = new Map(); // schoolId -> {at, data}
 const TTL = 60_000;
@@ -22,19 +22,25 @@ export async function schoolRoomHealth(client, schoolId) {
   const worker = async () => {
     while (queue.length) {
       const r = queue.shift();
+      // 关键：平台 stream 接口只对"正在直播"的设备返回地址，
+      // 未开播的教室要先用 startLiveF 启动才拿得到流（网页端就是这么做的）。
+      // 所以判断"可拉流"要看设备状态：0=离线，其它=在线可启动。
+      let state = null;
       let streamOk = false;
       let signals = 0;
       try {
+        const st = await fetchStatus(client, r.id, schoolId);
+        if (st.success) state = st.data;
         const s = await fetchStreams(client, r.id, schoolId);
         signals = s.streams.length;
-        streamOk = s.ok;
-        if (!s.ok && s.attempts.every((a) => /凭证失效|权限不足/.test(a.msg || ""))) {
-          authError = s.attempts[0]?.msg || "登录状态异常";
+        streamOk = s.ok || (state !== null && state !== 0);
+        if (!st.success && !s.ok) {
+          if (/凭证失效|权限不足/.test(st.message || "")) authError = st.message;
         }
       } catch {
         streamOk = false;
       }
-      out.push({ id: r.id, name: r.name, ifOnLive: r.ifOnLive === true, streamOk, signals });
+      out.push({ id: r.id, name: r.name, ifOnLive: r.ifOnLive === true, streamOk, signals, state });
     }
   };
   await Promise.all(Array.from({ length: 6 }, worker));
