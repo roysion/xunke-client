@@ -67,6 +67,11 @@ class _NativeHlsViewState extends State<NativeHlsView> {
 
   @override
   Widget build(BuildContext context) {
+    // 兜底：每次重建都重新应用音量，避免上游状态变化时漏设导致两路声音叠加
+    final vol = widget.muted ? 0.0 : 1.0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _c?.setVolume(vol);
+    });
     if (_error != null) {
       return ColoredBox(
         color: Colors.black87,
