@@ -8,9 +8,10 @@ import 'package:video_player/video_player.dart';
 /// 而 HLS 是平台最擅长的格式，交给系统播放器最稳。
 /// FLV/其他格式仍由 media_kit 负责（见 PlayerView）。
 class NativeHlsView extends StatefulWidget {
-  const NativeHlsView({super.key, required this.url});
+  const NativeHlsView({super.key, required this.url, this.muted = false});
 
   final String url;
+  final bool muted;
 
   @override
   State<NativeHlsView> createState() => _NativeHlsViewState();
@@ -38,6 +39,7 @@ class _NativeHlsViewState extends State<NativeHlsView> {
     try {
       await controller.initialize();
       await controller.setLooping(true);
+      await controller.setVolume(widget.muted ? 0 : 1);
       await controller.play();
       if (!mounted) return;
       setState(() => _ready = true);
@@ -50,7 +52,11 @@ class _NativeHlsViewState extends State<NativeHlsView> {
   @override
   void didUpdateWidget(covariant NativeHlsView old) {
     super.didUpdateWidget(old);
-    if (old.url != widget.url) _open();
+    if (old.url != widget.url) {
+      _open();
+    } else if (old.muted != widget.muted) {
+      _c?.setVolume(widget.muted ? 0 : 1);
+    }
   }
 
   @override
