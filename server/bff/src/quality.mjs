@@ -61,7 +61,9 @@ export async function roomQuality(client, schoolId) {
   const eqRes = await client.json(
     `edu-live/public/recordEquipment/page?schoolId=${schoolId}&pageNum=1&pageSize=200`,
   );
-  const rooms = (eqRes.data || []).filter((r) => r.ifOnLive);
+  // 不再只扫"标记在播"的教室：标记滞后时会漏掉正在推流的教室。
+  // 先对每个教室取一次流（轻量），有流的才逐路探测画面。
+  const rooms = eqRes.data || [];
 
   const results = await pool(rooms, 6, async (room) => {
     let streams = [];
@@ -90,4 +92,31 @@ export async function roomQuality(client, schoolId) {
   const out = { schoolId, at: Date.now(), rooms: results };
   cache.set(schoolId, { at: Date.now(), data: out });
   return out;
+}
+
+/**
+ * 单个教室的各路信号健康（用于选择音频源）。
+ * 返回 [{no,label,ok,yavg,hls,flv}]
+ */
+export async function roomSignals(client, equipmentId, schoolId = "0") {
+  let streams = [];
+  try {
+    const s = await client.json(
+      `edu-live/protect/recordEquipment/stream?recordEquipmentId=${equipmentId}&schoolId=0&targetSchoolId=${schoolId}`,
+    );
+    streams = s.data || [];
+  } catch {
+    streams = [];
+  }
+  return await pool(streams, 4, async (st) => {
+    const r = await probeStream(st.hls || st.flv);
+    return {
+      no: st.streamNo,
+      label: LABELS[st.streamNo] || `信号${st.streamNo}`,
+      ok: r.ok,
+      yavg: r.yavg,
+      hls: st.hls,
+      flv: st.flv,
+    };
+  });
 }
