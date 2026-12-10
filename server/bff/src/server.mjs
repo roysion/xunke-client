@@ -310,7 +310,7 @@ async function handle(req, res) {
     return sendJson(res, 200, markRecord(body.id, body.label || "事件"));
   }
 
-  // 录制文件下载/回放
+  // 录制文件（支持 Range，供边下边播/拖动进度）
   if (p === "/record/file" && req.method === "GET") {
     if (!requireSession(req, res)) return;
     const name = url.searchParams.get("name") || "";
@@ -318,12 +318,72 @@ async function handle(req, res) {
     const file = path.join(process.env.RECORD_DIR || path.resolve(process.cwd(), "../../records"), safeName);
     if (!fs.existsSync(file)) return sendJson(res, 404, { error: "文件不存在" });
     const stat = fs.statSync(file);
+    const range = req.headers.range;
+    if (range) {
+      const m = /bytes=(\d*)-(\d*)/.exec(range) || [];
+      const start = m[1] ? Number(m[1]) : 0;
+      const end = m[2] ? Math.min(Number(m[2]), stat.size - 1) : stat.size - 1;
+      if (start >= stat.size) {
+        res.writeHead(416, { "Content-Range": `bytes */${stat.size}` });
+        return res.end();
+      }
+      res.writeHead(206, {
+        "Content-Type": "video/mp4",
+        "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": end - start + 1,
+      });
+      return fs.createReadStream(file, { start, end }).pipe(res);
+    }
     res.writeHead(200, {
       "Content-Type": "video/mp4",
       "Content-Length": stat.size,
+      "Accept-Ranges": "bytes",
       "Content-Disposition": `inline; filename="${encodeURIComponent(safeName)}"`,
     });
     return fs.createReadStream(file).pipe(res);
+  }
+
+  // 录制截图（指定秒）
+  if (p === "/record/snapshot" && req.method === "GET") {
+    if (!requireSession(req, res)) return;
+    const name = path.basename(url.searchParams.get("name") || "");
+    const at = Number(url.searchParams.get("at") || 0);
+    const file = path.join(process.env.RECORD_DIR || path.resolve(process.cwd(), "../../records"), name);
+    if (!fs.existsSync(file)) return sendJson(res, 404, { error: "文件不存在" });
+    const { spawn } = await import("node:child_process");
+    const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", String(at), "-i", file,
+      "-frames:v", "1", "-f", "image2", "-vcodec", "mjpeg", "pipe:1"], { stdio: ["ignore", "pipe", "pipe"] });
+    const chunks = [];
+    ff.stdout.on("data", (d) => chunks.push(d));
+    ff.on("close", () => {
+      if (!chunks.length) return sendJson(res, 500, { error: "截图失败" });
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": Buffer.concat(chunks).length });
+      res.end(Buffer.concat(chunks));
+    });
+    return;
+  }
+
+  // 录制裁剪（分段）
+  if (p === "/record/clip" && req.method === "POST") {
+    if (!requireSession(req, res)) return;
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    const name = path.basename(body.name || "");
+    const start = Number(body.start || 0);
+    const end = Number(body.end || 0);
+    const file = path.join(process.env.RECORD_DIR || path.resolve(process.cwd(), "../../records"), name);
+    if (!fs.existsSync(file)) return sendJson(res, 404, { error: "文件不存在" });
+    if (!(end > start)) return sendJson(res, 400, { error: "时间段无效" });
+    const outName = name.replace(/\.mp4$/, `_${Math.round(start)}-${Math.round(end)}.mp4`);
+    const outFile = path.join(path.dirname(file), outName);
+    const { spawn } = await import("node:child_process");
+    const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", String(start), "-to", String(end),
+      "-i", file, "-c", "copy", "-y", outFile], { stdio: "ignore" });
+    ff.on("close", (code) => {
+      if (code !== 0) return sendJson(res, 500, { error: "裁剪失败" });
+      return sendJson(res, 200, { ok: true, name: outName });
+    });
+    return;
   }
 
   // 报告 AI 对话
