@@ -5,6 +5,7 @@ import '../api_client.dart';
 import 'login_page.dart';
 import 'live_capture_page.dart';
 import 'report_page.dart';
+import 'batch_report_page.dart';
 import 'live_rooms_page.dart';
 import 'today_live_page.dart';
 import 'rooms_page.dart';
@@ -248,6 +249,15 @@ class _HomePageState extends State<HomePage> {
             Icons.history,
             () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const ReportHistoryPage()),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _actionCard(
+            '批量汇总',
+            '多份报告的维度平均分与明细',
+            Icons.analytics_outlined,
+            () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const BatchReportPage()),
             ),
           ),
         ],
