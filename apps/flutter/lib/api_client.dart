@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.19.0';
+const String kAppVersion = '0.20.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -35,6 +35,7 @@ class ApiClient {
   /// 供本地代理使用（同一进程内，非跨用户共享）
   static String kStaticBaseUrl = '';
   static String kStaticAccessToken = '';
+  static String? kStaticSession;
 
   final String deepseekKey;
   final String iflytekAppId;
@@ -71,9 +72,15 @@ class ApiClient {
 
   bool get isLoggedIn => _session != null;
 
-  void setSession(String sid) => _session = sid;
+  void setSession(String sid) {
+    _session = sid;
+    kStaticSession = sid;
+  }
 
-  void clearSession() => _session = null;
+  void clearSession() {
+    _session = null;
+    kStaticSession = null;
+  }
 
   /// 连通性检测：用于设置页的"测试连接"。
   ///
