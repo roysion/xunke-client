@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.14.0';
+const String kAppVersion = '0.15.0';
 
 const String kAccessToken = String.fromEnvironment(
   'BFF_ACCESS_TOKEN',
@@ -229,6 +229,70 @@ class ApiClient {
     }
     return ((body as Map)['signals'] as List).cast<Map<String, dynamic>>();
   }
+
+  /// 上传 Excel 量表 → 解析为规范 JSON。
+  Future<Map<String, dynamic>> parseRubric(List<int> bytes) async {
+    final res = await _http
+        .post(
+          Uri.parse('$baseUrl/rubric/parse'),
+          headers: {'Content-Type': 'application/octet-stream', ..._auth},
+          body: bytes,
+        )
+        .timeout(const Duration(seconds: 60));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '量表解析失败');
+    }
+    return ((body as Map)['rubric'] as Map).cast<String, dynamic>();
+  }
+
+  /// 报告 AI 对话。
+  Future<String> chatReport({
+    required Map<String, dynamic> transcript,
+    required String question,
+    Map<String, dynamic>? metrics,
+  }) async {
+    final res = await _http
+        .post(
+          Uri.parse('$baseUrl/chat/report'),
+          headers: {'Content-Type': 'application/json', ..._auth},
+          body: jsonEncode({'transcript': transcript, 'question': question, 'metrics': metrics ?? {}}),
+        )
+        .timeout(const Duration(minutes: 2));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '对话失败');
+    }
+    return ((body as Map)['answer'] ?? '').toString();
+  }
+
+  /// 触发录制清理
+  Future<Map<String, dynamic>> cleanupRecords() async {
+    final res = await _http
+        .post(Uri.parse('$baseUrl/record/cleanup'), headers: _auth)
+        .timeout(const Duration(seconds: 60));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) throw ApiException('清理失败');
+    return (body as Map).cast<String, dynamic>();
+  }
+
+  /// 录制文件地址
+  Uri recordFileUri(String name) =>
+      Uri.parse('$baseUrl/record/file').replace(queryParameters: {'name': name});
+
+  /// 录制打点
+  Future<void> markRecord(String id, String label) async {
+    await _http
+        .post(
+          Uri.parse('$baseUrl/record/mark'),
+          headers: {'Content-Type': 'application/json', ..._auth},
+          body: jsonEncode({'id': id, 'label': label}),
+        )
+        .timeout(const Duration(seconds: 15));
+  }
+
+  /// 录制文件播放地址（带访问口令，供 video_player 使用）
+  Map<String, String> get streamHeaders => _common;
 
   /// 录制过程中的实时字幕与阶段评分。
   Future<Map<String, dynamic>> recordLive(String id) async {
