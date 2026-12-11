@@ -534,7 +534,12 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
       final bytes = await res.fold<List<int>>([], (a, b) => a..addAll(b));
       client.close(force: true);
       try {
-        await Gal.putImageBytes(Uint8List.fromList(bytes), name: 'xunke_${DateTime.now().millisecondsSinceEpoch}');
+        if (!await Gal.hasPermission(toAlbum: true)) {
+          await Gal.requestPermission(toAlbum: true);
+        }
+        await Gal.putImageBytes(Uint8List.fromList(bytes),
+            name: 'xunke_${DateTime.now().millisecondsSinceEpoch}',
+            album: '巡课录制');
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已保存到相册')));
       } catch (_) {
@@ -557,10 +562,28 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
     final end = pos + 30;
     try {
       final name = _tracks[_main]['file'] as String;
-      await api.clipRecord(name, start, end);
+      final clipName = await api.clipRecord(name, start, end);
+      // 裁好之后立刻下载并存入相册/文档目录，否则用户找不到文件
+      final bytes = await api.downloadRecord(clipName);
+      final tmp = await getTemporaryDirectory();
+      final f = File('${tmp.path}/$clipName');
+      await f.writeAsBytes(bytes);
+      String where;
+      try {
+        if (!await Gal.hasPermission(toAlbum: true)) {
+          await Gal.requestPermission(toAlbum: true);
+        }
+        await Gal.putVideo(f.path, album: '巡课录制');
+        where = '相册「巡课录制」';
+      } catch (_) {
+        final dir = await getApplicationDocumentsDirectory();
+        final saved = File('${dir.path}/$clipName');
+        await saved.writeAsBytes(bytes);
+        where = saved.path;
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已截取 ${start}s–${end}s 片段')),
+        SnackBar(content: Text('已截取 ${start}s–${end}s 并保存到$where')),
       );
     } catch (e) {
       if (!mounted) return;
