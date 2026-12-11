@@ -73,7 +73,8 @@ class _XunkeAppState extends State<XunkeApp> {
 class _PauseAudioObserver extends NavigatorObserver {
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    AudioFocus.pauseAll();
+    // 只有真正的整页跳转才暂停；底部弹窗（切换教室、录制等）不应打断直播声音
+    if (route is PageRoute) AudioFocus.pauseAll();
     super.didPush(route, previousRoute);
   }
 }
