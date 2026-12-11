@@ -451,9 +451,22 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
     try {
       for (final t in list) {
         final name = t['file']?.toString() ?? widget.file;
-        final uri = await LocalProxy.recordUri(name);
-        final c = VideoPlayerController.networkUrl(uri);
-        await c.initialize();
+        final ui = await LocalProxy.recordUri(name);
+        VideoPlayerController c;
+        try {
+          c = VideoPlayerController.networkUrl(ui);
+          await c.initialize().timeout(const Duration(seconds: 12));
+        } catch (_) {
+          // 代理不通时兜底：整包下载后播放（慢一些但一定能放）
+          final dir = await getTemporaryDirectory();
+          final f = File('${dir.path}/$name');
+          if (!await f.exists() || await f.length() == 0) {
+            final bytes = await api.downloadRecord(name);
+            await f.writeAsBytes(bytes);
+          }
+          c = VideoPlayerController.file(f);
+          await c.initialize();
+        }
         await c.setLooping(false);
         // 只让主画面出声，避免多路叠加
         await c.setVolume(_tracks.length == 0 ? 1 : 0);
