@@ -10,6 +10,7 @@ import 'package:video_player/video_player.dart';
 
 import '../app_state.dart';
 import '../local_proxy.dart';
+import '../save_image.dart';
 import '../report_store.dart';
 import 'report_chat_page.dart';
 import 'report_page.dart';
@@ -505,25 +506,49 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
     setState(() => _main = i);
   }
 
-  bool get _playing => _ctrls.isNotEmpty && _ctrls[_main].value.isPlaying;
+  bool get _playing =>
+      _ready.isNotEmpty && _ctrls[_main].value.isPlaying;
 
+  /// 三路一起播放/暂停，避免"只动主画面"。
   Future<void> _toggle() async {
-    final c = _ctrls[_main];
-    if (c.value.isPlaying) {
-      await c.pause();
-    } else {
-      await c.play();
+    final playing = _ctrls[_main].value.isPlaying;
+    for (var i = 0; i < _ctrls.length; i++) {
+      if (!_ready.contains(i)) continue;
+      try {
+        if (playing) {
+          await _ctrls[i].pause();
+        } else {
+          await _ctrls[i].play();
+        }
+      } catch (_) {}
     }
     if (mounted) setState(() {});
   }
 
   Future<void> _seek(double s) async {
-    final c = _ctrls[_main];
-    await c.seekTo(Duration(milliseconds: (s * 1000).round()));
+    final target = Duration(milliseconds: (s * 1000).round());
+    for (var i = 0; i < _ctrls.length; i++) {
+      if (!_ready.contains(i)) continue;
+      try {
+        await _ctrls[i].seekTo(target);
+      } catch (_) {}
+    }
   }
 
   Future<void> _snapshot() async {
     try {
+      // 优先用服务端合成（三画面拼成一张）
+      final id = widget.recordId;
+      if (id != null) {
+        final at = _ready.isEmpty ? 0 : _ctrls[_main].value.position.inSeconds;
+        final bytes = await api.recordSnapshotAt(id, at);
+        final msg = await saveImageBytes(Uint8List.fromList(bytes));
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
+        return;
+      }
       final c = _ctrls[_main];
       final at = c.value.position.inSeconds;
       final uri = Uri.parse('http://127.0.0.1:${LocalProxy.port}/snap'
