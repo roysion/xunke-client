@@ -49,6 +49,9 @@ class _RoomsPageState extends State<RoomsPage> {
     }
   }
 
+  bool _showEmptySchools = false;
+  int _schoolsWithRooms = 0;
+
   Future<void> _loadSchools() async {
     setState(() {
       _loading = true;
@@ -56,10 +59,16 @@ class _RoomsPageState extends State<RoomsPage> {
       _schools = null;
     });
     try {
-      final list = await api.schools();
+      // 用带教室数的概览：全区 148 所学校里只有 34 所有设备，
+      // 默认只显示有教室的，避免用户挨个点开发现是空的
+      final ov = await api.schoolOverview();
+      final list = ((ov['schools'] as List?) ?? const [])
+          .map((e) => (e as Map).cast<String, dynamic>())
+          .toList();
       if (!mounted) return;
       setState(() {
         _schools = list;
+        _schoolsWithRooms = (ov['withRooms'] as num?)?.toInt() ?? 0;
         _loading = false;
       });
     } catch (e) {
@@ -127,6 +136,28 @@ class _RoomsPageState extends State<RoomsPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(inPicker ? '选择学校' : (_current?['schoolName']?.toString() ?? '教室')),
+        bottom: inPicker && (_schools?.isNotEmpty ?? false)
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(42),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text('有教室 $_schoolsWithRooms 所',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                      const SizedBox(width: 12),
+                      FilterChip(
+                        visualDensity: VisualDensity.compact,
+                        label: const Text('含无教室的学校', style: TextStyle(fontSize: 11)),
+                        selected: _showEmptySchools,
+                        onSelected: (v) => setState(() => _showEmptySchools = v),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : null,
         leading: (!inPicker && _region)
             ? IconButton(
                 tooltip: '返回学校列表',
@@ -196,7 +227,10 @@ class _RoomsPageState extends State<RoomsPage> {
       );
 
   Widget _schoolList() {
-    final list = _schools ?? const [];
+    final all = _schools ?? const <Map<String, dynamic>>[];
+    final list = _showEmptySchools
+        ? all
+        : all.where((s) => ((s['rooms'] as num?)?.toInt() ?? 0) > 0).toList();
     if (list.isEmpty) return const Center(child: Text('没有可见学校'));
     return ListView.separated(
       itemCount: list.length,
@@ -207,9 +241,9 @@ class _RoomsPageState extends State<RoomsPage> {
           leading: const Icon(Icons.school_outlined),
           title: Text(s['name']?.toString() ?? ''),
           subtitle: Text(
-            s['fullTreeName']?.toString() ?? '',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            '${(s['rooms'] as num?)?.toInt() ?? 0} 间教室'
+            '${(s['live'] as num?) != null && (s['live'] as num) > 0 ? ' · 在播 ${s['live']}' : ''}',
+            style: const TextStyle(fontSize: 12),
           ),
           trailing: const Icon(Icons.chevron_right),
           onTap: () {
