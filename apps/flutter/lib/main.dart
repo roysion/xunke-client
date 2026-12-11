@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'app_state.dart';
 import 'audio_focus.dart';
+import 'pages/login_page.dart';
 import 'updater.dart';
 import 'pages/login_page.dart';
 import 'pages/settings_page.dart';
@@ -55,6 +56,7 @@ class _XunkeAppState extends State<XunkeApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: '在线巡课',
+      navigatorKey: AppState.navigatorKey,
       navigatorObservers: [_PauseAudioObserver()],
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
