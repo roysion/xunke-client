@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -55,10 +57,40 @@ class _RoomPageState extends State<RoomPage> {
   void initState() {
     super.initState();
     _load();
+    _restoreRecording();
+    _lifecycle = AppLifecycleListener(onResume: _restoreRecording);
+  }
+
+  AppLifecycleListener? _lifecycle;
+
+  /// 录制在服务端进行，切后台/来电都不会中断；
+  /// 这里只负责回到前台时把"录制中"的界面状态恢复出来。
+  Future<void> _restoreRecording() async {
+    final p = await SharedPreferences.getInstance();
+    final id = p.getString('active_record_id');
+    if (id == null || id.isEmpty) return;
+    try {
+      final st = await api.recordLive(id);
+      if (!mounted) return;
+      if (st['status'] == 'recording' || st['status'] == 'stopping') {
+        final started = DateTime.fromMillisecondsSinceEpoch(
+          (st['startedAt'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
+        );
+        setState(() {
+          _recordId = id;
+          _recordSec = DateTime.now().difference(started).inSeconds;
+          _live = st;
+        });
+        _startRecPolling();
+      } else {
+        await p.remove('active_record_id');
+      }
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     _recTimer?.cancel();
     _liveTimer?.cancel();
     super.dispose();
@@ -90,6 +122,8 @@ class _RoomPageState extends State<RoomPage> {
       try {
         await api.stopRecord(id);
       } catch (_) {}
+      final p = await SharedPreferences.getInstance();
+      await p.remove('active_record_id');
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -686,6 +720,8 @@ class _RoomPageState extends State<RoomPage> {
     try {
       final rooms = await api.rooms(widget.schoolId);
       if (!mounted) return;
+      final health = <String, bool>{};
+      // 弹窗先出来，推流状态异步补上
       final room = await showModalBottomSheet<Map<String, dynamic>>(
         context: context,
         isScrollControlled: true,
@@ -693,35 +729,59 @@ class _RoomPageState extends State<RoomPage> {
           expand: false,
           initialChildSize: 0.6,
           maxChildSize: 0.9,
-          builder: (context, scroll) => ListView(
-            controller: scroll,
-            children: [
-              ListTile(
-                title: const Text('切换教室', style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text('${widget.room['schoolName'] ?? ''} · 共 ${rooms.length} 间',
-                    style: const TextStyle(fontSize: 12)),
-              ),
-              const Divider(height: 1),
-              ...rooms.map((r) => ListTile(
-                    dense: true,
-                    leading: Icon(
-                      r['ifOnLive'] == true ? Icons.videocam : Icons.videocam_off_outlined,
-                      size: 18,
-                      color: r['ifOnLive'] == true ? Colors.green : Colors.grey,
-                    ),
-                    title: Text(r['name']?.toString() ?? '',
-                        maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: r['id'] == widget.room['id'] ? FontWeight.w600 : null,
-                        )),
-                    trailing: r['id'] == widget.room['id']
-                        ? const Icon(Icons.check, size: 16, color: Colors.green)
-                        : null,
-                    onTap: () => Navigator.pop(context, r),
-                  )),
-            ],
-          ),
+          builder: (context, scroll) {
+            api.roomHealth(widget.schoolId).then((h) {
+              for (final x in ((h['rooms'] as List?) ?? const [])) {
+                health[((x as Map)['id'] ?? '').toString()] = x['streamOk'] == true;
+              }
+              if (context.mounted) setState(() {});
+            }).catchError((_) {});
+            return ListView(
+              controller: scroll,
+              children: [
+                ListTile(
+                  title: const Text('切换教室', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text('${widget.room['schoolName'] ?? ''} · 共 ${rooms.length} 间',
+                      style: const TextStyle(fontSize: 12)),
+                ),
+                if (health.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 6),
+                    child: LinearProgressIndicator(minHeight: 2),
+                  ),
+                const Divider(height: 1),
+                ...rooms.map((r) => ListTile(
+                      dense: true,
+                      leading: Icon(
+                        r['ifOnLive'] == true ? Icons.videocam : Icons.videocam_off_outlined,
+                        size: 18,
+                        color: r['ifOnLive'] == true ? Colors.green : Colors.grey,
+                      ),
+                      title: Text(r['name']?.toString() ?? '',
+                          maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: r['id'] == widget.room['id'] ? FontWeight.w600 : null,
+                          )),
+                      subtitle: health.isEmpty
+                          ? null
+                          : Text(
+                              health[r['id']?.toString()] == true ? '推流正常' : '无推流',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: health[r['id']?.toString()] == true
+                                    ? Colors.blue
+                                    : Colors.grey,
+                              ),
+                            ),
+                      trailing: r['id'] == widget.room['id']
+                          ? const Icon(Icons.check, size: 16, color: Colors.green)
+                          : null,
+                      onTap: () => Navigator.pop(context, r),
+                    )),
+              ],
+            );
+          },
         ),
       );
       if (room == null || !mounted) return;
@@ -766,11 +826,16 @@ class _RoomPageState extends State<RoomPage> {
         urls: urls.length > 1 ? urls : null,
       );
       if (!mounted) return;
+      final rid = r['id']?.toString();
       setState(() {
-        _recordId = r['id']?.toString();
+        _recordId = rid;
         _recordSec = 0;
         _live = null;
       });
+      if (rid != null) {
+        final p = await SharedPreferences.getInstance();
+        await p.setString('active_record_id', rid);
+      }
       _startRecPolling();
     } catch (e) {
       if (!mounted) return;
