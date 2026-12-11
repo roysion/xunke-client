@@ -21,7 +21,7 @@ import { scoreLesson, engineAvailable } from "./analysis.mjs";
 import { roomQuality, clearQualityCache, roomSignals } from "./quality.mjs";
 import { homeSummary, clearSummaryCache } from "./summary.mjs";
 import { openRoom } from "./rooms.mjs";
-import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords, recordDetail, loadPersistedRecords, deleteRecord } from "./record.mjs";
+import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords, recordDetail, loadPersistedRecords, deleteRecord, recordStorage } from "./record.mjs";
 import { chatAboutLesson } from "./chat.mjs";
 import { latestRelease, assetFor } from "./update.mjs";
 import { localPackageInfo, packagePath, latestLocalVersion } from "./packages.mjs";
@@ -45,7 +45,7 @@ const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.36.0";
+const SERVER_VERSION = "0.37.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -632,10 +632,7 @@ async function handle(req, res) {
       sessions: sessions.size,
       sessionMaxAge_h: Math.round(SESSION_MAX_AGE_MS / 3600000),
       records: { count: recs.length, recording: active, totalMb: Math.round(totalBytes / 1048576) },
-      retention: {
-        days: Number(process.env.RECORD_RETENTION_DAYS || 7),
-        maxGb: Number(process.env.RECORD_MAX_GB || 20),
-      },
+      storage: recordStorage(),
       recentErrors: recentErrors.slice(-10),
       uptimeTip: new Date(now).toISOString(),
     });
