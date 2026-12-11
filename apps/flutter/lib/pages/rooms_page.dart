@@ -29,6 +29,7 @@ class _RoomsPageState extends State<RoomsPage> {
   bool _onlyStreaming = false;
   Map<String, bool> _health = const {}; // equipmentId -> streamOk
   String? _authError;
+  bool _healthLoading = false;
 
   @override
   void initState() {
@@ -84,6 +85,7 @@ class _RoomsPageState extends State<RoomsPage> {
         _loading = false;
       });
       // 推流健康单独拉（较慢，先出列表再补状态）
+      if (mounted) setState(() => _healthLoading = true);
       try {
         final h = await api.roomHealth(sid);
         if (!mounted) return;
@@ -95,7 +97,9 @@ class _RoomsPageState extends State<RoomsPage> {
           };
           _authError = h['authError']?.toString();
         });
-      } catch (_) {}
+      } finally {
+        if (mounted) setState(() => _healthLoading = false);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -229,6 +233,11 @@ class _RoomsPageState extends State<RoomsPage> {
     if (rooms.isEmpty) {
       return Column(
         children: [
+          if (_healthLoading)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
           if (_authError != null)
             Container(
               width: double.infinity,
@@ -258,7 +267,12 @@ class _RoomsPageState extends State<RoomsPage> {
         final cols = c.maxWidth > 1100 ? 4 : (c.maxWidth > 700 ? 3 : 2);
         return Column(
           children: [
-            if (_authError != null)
+            if (_healthLoading)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+          if (_authError != null)
             Container(
               width: double.infinity,
               margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
