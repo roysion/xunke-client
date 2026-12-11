@@ -1,12 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import 'app_state.dart';
 import 'audio_focus.dart';
-import 'pages/login_page.dart';
-import 'updater.dart';
 import 'pages/login_page.dart';
 import 'pages/settings_page.dart';
 import 'settings.dart';
@@ -31,15 +28,7 @@ class _XunkeAppState extends State<XunkeApp> {
   @override
   void initState() {
     super.initState();
-    // 启动 3 秒后静默检查更新（不阻塞界面；测试环境跳过，避免挂起定时器）
-    final inTest = Platform.environment['FLUTTER_TEST'] == 'true';
-    if (!inTest) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _updateTimer = Timer(const Duration(seconds: 3), () {
-          if (mounted) Updater.check(context);
-        });
-      });
-    }
+    // 更新检查放到登录后的首页，避免未登录就弹出下载
   }
 
   Timer? _updateTimer;
