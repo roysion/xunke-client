@@ -262,7 +262,7 @@ function startAudioPipeline(job, url) {
   }, 15000);
 }
 
-export function startRecord({ url, urls, name, maxSeconds = 3600, owner = null }) {
+export function startRecord({ url, urls, name, maxSeconds = 6 * 3600, owner = null }) {
   ensureDir();
   if (owner) {
     const mine = [...jobs.values()].filter((j) => j.owner === owner && j.status === "recording").length;
@@ -382,6 +382,7 @@ export function recordDetail(id) {
     segments: j.segments,
     scores: j.scores,
     owner: j.owner,
+    file: j.file ? path.basename(j.file) : null,
     tracks: (j.tracks || []).map((t) => ({ no: t.no, label: t.label, status: t.status, file: path.basename(t.file) })),
   };
 }
