@@ -16,6 +16,7 @@ import 'dart:typed_data';
 
 import '../audio_focus.dart';
 import '../tips.dart';
+import '../room_health_cache.dart';
 import '../save_image.dart';
 import '../widgets/marquee_text.dart';
 import 'live_rooms_page.dart';
@@ -46,7 +47,7 @@ class _RoomPageState extends State<RoomPage> {
   String? _error;
   int _main = 0; // 主画面在 _streams 中的下标
   int? _audioNo; // 当前选用的音频信号号（12/13）
-  bool _pcAudio = false; // 电脑画面声音（默认关，开了可能有回声）
+  bool _pcAudio = true; // 电脑画面声音默认开启
   String? _recordId;
   int _recordSec = 0;
   Timer? _recTimer;
@@ -207,7 +208,8 @@ class _RoomPageState extends State<RoomPage> {
     final no = (streams[index]['streamNo'] as num?)?.toInt();
     // 电脑画面音频默认关闭：它和教师麦克风会在同一教室形成回声
     if (no == 20) return !_pcAudio;
-    final human = _audioNo ?? 13;
+    // 兜底顺序：探测结果 → 教师(12) → 学生(13) → 任一路，保证总有声音
+    final human = _audioNo ?? 12;
     return no != human;
   }
 
@@ -757,7 +759,8 @@ class _RoomPageState extends State<RoomPage> {
     try {
       final rooms = await api.rooms(widget.schoolId);
       if (!mounted) return;
-      final health = <String, bool>{};
+      // 先用 30 分钟内的缓存，没有才去探测
+      final cached = RoomHealthCache.get(widget.schoolId);
       // 弹窗先出来，推流状态异步补上
       final room = await showModalBottomSheet<Map<String, dynamic>>(
         context: context,
@@ -767,12 +770,13 @@ class _RoomPageState extends State<RoomPage> {
           initialChildSize: 0.6,
           maxChildSize: 0.9,
           builder: (context, scroll) {
-            api.roomHealth(widget.schoolId).then((h) {
-              for (final x in ((h['rooms'] as List?) ?? const [])) {
-                health[((x as Map)['id'] ?? '').toString()] = x['streamOk'] == true;
-              }
-              if (context.mounted) setState(() {});
-            }).catchError((_) {});
+            final health = <String, bool>{...cached};
+            if (cached.isEmpty) {
+              RoomHealthCache.ensure(widget.schoolId).then((map) {
+                health.addAll(map);
+                if (context.mounted) setState(() {});
+              }).catchError((_) {});
+            }
             return ListView(
               controller: scroll,
               children: [
@@ -835,18 +839,6 @@ class _RoomPageState extends State<RoomPage> {
   }
 
   Future<void> _startRecord(String url) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('开始录制'),
-        content: const Text('将在服务端拉流录制（-c copy 零转码），最长 60 分钟。\n录制期间可随时停止。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('开始')),
-        ],
-      ),
-    );
-    if (ok != true) return;
     try {
       final streams = _streams ?? const [];
       final urls = streams
