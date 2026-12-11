@@ -24,6 +24,8 @@ import { openRoom } from "./rooms.mjs";
 import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords, recordDetail, loadPersistedRecords, deleteRecord } from "./record.mjs";
 import { chatAboutLesson } from "./chat.mjs";
 import { latestRelease } from "./update.mjs";
+import { compositeFilter } from "./ffmpeg_lib.mjs";
+import { spawn } from "node:child_process";
 import { readXlsx, rubricFromRows } from "./xlsx.mjs";
 import { schoolRoomHealth, clearHealthCache } from "./health.mjs";
 
@@ -40,7 +42,7 @@ const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.24.0";
+const SERVER_VERSION = "0.25.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -360,6 +362,74 @@ async function handle(req, res) {
     ff.on("close", () => {
       if (!chunks.length) return sendJson(res, 500, { error: "截图失败" });
       res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": Buffer.concat(chunks).length });
+      res.end(Buffer.concat(chunks));
+    });
+    return;
+  }
+
+  // 录制合成截图：把该任务的所有画面帧拼成一张
+  if (p === "/record/snapshot3" && req.method === "GET") {
+    if (!requireSession(req, res)) return;
+    const id = url.searchParams.get("id") || "";
+    const at = Number(url.searchParams.get("at") || 0);
+    const d = recordDetail(id);
+    if (!d) return sendJson(res, 404, { error: "任务不存在" });
+    const dir = process.env.RECORD_DIR || path.resolve(process.cwd(), "../../records");
+    const files = (d.tracks && d.tracks.length ? d.tracks.map((t) => t.file) : [path.basename(d.file || "")])
+      .filter(Boolean)
+      .map((f) => path.join(dir, path.basename(f)))
+      .filter((f) => fs.existsSync(f));
+    if (!files.length) return sendJson(res, 404, { error: "没有可用视频" });
+    if (files.length === 1) {
+      const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", String(at), "-i", files[0],
+        "-frames:v", "1", "-f", "image2", "-vcodec", "mjpeg", "pipe:1"], { stdio: ["ignore", "pipe", "pipe"] });
+      const chunks = [];
+      ff.stdout.on("data", (x) => chunks.push(x));
+      ff.on("close", () => {
+        if (!chunks.length) return sendJson(res, 500, { error: "截图失败" });
+        res.writeHead(200, { "Content-Type": "image/jpeg" });
+        res.end(Buffer.concat(chunks));
+      });
+      return;
+    }
+    const args = ["-hide_banner", "-loglevel", "error"];
+    for (const f of files) args.push("-ss", String(at), "-i", f);
+    const vf = compositeFilter(files.length);
+    args.push("-filter_complex", vf.filter, "-map", `[${vf.out}]`, "-frames:v", "1",
+      "-f", "image2", "-vcodec", "mjpeg", "pipe:1");
+    const ff = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const chunks = [];
+    ff.stdout.on("data", (x) => chunks.push(x));
+    ff.on("close", () => {
+      if (!chunks.length) return sendJson(res, 500, { error: "合成截图失败" });
+      res.writeHead(200, { "Content-Type": "image/jpeg" });
+      res.end(Buffer.concat(chunks));
+    });
+    return;
+  }
+
+  // 直播合成截图：直接抓当前三路流拼一张
+  if (p === "/rooms/snapshot" && req.method === "GET") {
+    const sid = sidFrom(req);
+    const session = sid ? sessions.get(sid) : null;
+    if (!session) return sendJson(res, 401, { error: "会话无效或已过期" });
+    const id = url.searchParams.get("id") || "";
+    const schoolId = url.searchParams.get("schoolId") || "0";
+    const { fetchStreams } = await import("./streams.mjs");
+    const { streams } = await fetchStreams(session.client, id, schoolId);
+    const urls = streams.map((x) => x.hls || x.flv).filter(Boolean).slice(0, 3);
+    if (!urls.length) return sendJson(res, 404, { error: "当前无画面" });
+    const args = ["-hide_banner", "-loglevel", "error"];
+    for (const u of urls) args.push("-i", u);
+    const vf = compositeFilter(urls.length);
+    args.push("-filter_complex", vf.filter, "-map", `[${vf.out}]`, "-frames:v", "1",
+      "-f", "image2", "-vcodec", "mjpeg", "pipe:1");
+    const ff = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const chunks = [];
+    ff.stdout.on("data", (x) => chunks.push(x));
+    ff.on("close", () => {
+      if (!chunks.length) return sendJson(res, 500, { error: "截图失败（流可能已结束）" });
+      res.writeHead(200, { "Content-Type": "image/jpeg" });
       res.end(Buffer.concat(chunks));
     });
     return;
