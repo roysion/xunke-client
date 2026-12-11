@@ -159,7 +159,9 @@ jobs:
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: 在线巡课客户端 ${{ github.event.inputs.tag || github.ref_name }}
-          prerelease: true
+          prerelease: false
+          make_latest: true
+          overwrite_files: true
           generate_release_notes: true
           body: |
             ## 安装说明
