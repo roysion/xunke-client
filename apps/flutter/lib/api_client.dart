@@ -11,7 +11,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.23.0';
+const String kAppVersion = '0.24.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -339,7 +339,7 @@ class ApiClient {
   }
 
   /// 裁剪片段
-  Future<void> clipRecord(String name, int start, int end) async {
+  Future<String> clipRecord(String name, int start, int end) async {
     final res = await _http
         .post(
           Uri.parse('$baseUrl/record/clip'),
@@ -350,6 +350,8 @@ class ApiClient {
     if (res.statusCode != 200) {
       throw ApiException('分段失败：${res.statusCode}');
     }
+    final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
+    return (body['name'] ?? '').toString();
   }
 
   /// 删除录制
