@@ -70,6 +70,12 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存课堂截图与录制片段到相册</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>保存课堂截图与录制片段到相册</string>
+	<key>NSCameraUsageDescription</key>
+	<string>拍摄课堂现场视频</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>现场听课时录制课堂声音，用于转写与量表分析</string>
 	<key>NSCameraUsageDescription</key>
