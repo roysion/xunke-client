@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
@@ -5,6 +7,7 @@ import '../api_client.dart';
 import 'login_page.dart';
 import 'live_capture_page.dart';
 import 'report_page.dart';
+import '../updater.dart';
 import 'batch_report_page.dart';
 import 'live_rooms_page.dart';
 import 'today_live_page.dart';
@@ -31,6 +34,12 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    // 登录后静默检查更新：有新版本会常驻提示条
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Timer(const Duration(seconds: 2), () {
+        if (mounted) Updater.check(context);
+      });
+    });
     _load();
   }
 
