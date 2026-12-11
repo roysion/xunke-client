@@ -15,6 +15,7 @@ import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 
 import '../audio_focus.dart';
+import '../tips.dart';
 import '../save_image.dart';
 import '../widgets/marquee_text.dart';
 import 'live_rooms_page.dart';
@@ -130,15 +131,12 @@ class _RoomPageState extends State<RoomPage> {
       await p.remove('active_record_id');
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('录制已停止，可在「录制记录」查看'),
-        action: SnackBarAction(
-          label: '查看',
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const RecordsPage()),
-          ),
-        ),
+    showTip(
+      context,
+      '录制已停止，可在「录制记录」查看',
+      actionLabel: '查看',
+      onAction: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const RecordsPage()),
       ),
     );
   }
@@ -453,9 +451,8 @@ class _RoomPageState extends State<RoomPage> {
                           try {
                             await api.markRecord(id, l);
                             if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('已打点：$l'), duration: const Duration(seconds: 1)),
-                            );
+                            showTip(context, '已打点：$l',
+                                duration: const Duration(seconds: 1));
                           } catch (_) {}
                         },
                       ))
@@ -602,9 +599,8 @@ class _RoomPageState extends State<RoomPage> {
                   visualDensity: VisualDensity.compact,
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: mainUrl));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('流地址已复制'), duration: Duration(seconds: 2)),
-                    );
+                    showTip(context, '流地址已复制',
+                        duration: const Duration(seconds: 2));
                   },
                   icon: const Icon(Icons.copy, size: 18),
                 ),
@@ -733,7 +729,7 @@ class _RoomPageState extends State<RoomPage> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('量表导入失败：$e')));
+      showTip(context, '量表导入失败：$e', error: true);
     }
   }
 
@@ -749,10 +745,10 @@ class _RoomPageState extends State<RoomPage> {
       final bytes = await api.roomSnapshot(_equipmentId, widget.schoolId);
       final msg = await saveImageBytes(Uint8List.fromList(bytes));
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      showTip(context, msg);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('截图失败：$e')));
+      showTip(context, '截图失败：$e', error: true);
     } finally {
       if (mounted) setState(() => _snapping = false);
     }
@@ -836,7 +832,7 @@ class _RoomPageState extends State<RoomPage> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('切换失败：$e')));
+      showTip(context, '切换失败：$e', error: true);
     }
   }
 
@@ -882,7 +878,7 @@ class _RoomPageState extends State<RoomPage> {
       _startRecPolling();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('录制失败：$e')));
+      showTip(context, '录制失败：$e', error: true);
     }
   }
 
