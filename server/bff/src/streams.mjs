@@ -27,6 +27,8 @@ export async function fetchStreams(client, equipmentId, schoolId = "0") {
       const n = Array.isArray(r.data) ? r.data.length : 0;
       attempts.push({ params: v, ok: r.success, n, msg: r.success ? undefined : r.message });
       if (r.success && n > 0) return { ok: true, streams: r.data, attempts };
+      // 鉴权类错误换参数也没用，直接结束，避免一间教室打 3 次
+      if (/凭证失效|权限不足|重新登录/.test(r.message || "")) break;
     } catch (e) {
       attempts.push({ params: v, ok: false, msg: String(e.message || e) });
     }
@@ -45,6 +47,7 @@ export async function fetchStatus(client, equipmentId, schoolId = "0") {
       if (r.success) return r;
       lastMessage = r.message || lastMessage;
       lastCode = r.code ?? lastCode;
+      if (/凭证失效|权限不足|重新登录/.test(r.message || "")) break;
     } catch (e) {
       lastMessage = lastMessage || String(e.message || e);
     }
