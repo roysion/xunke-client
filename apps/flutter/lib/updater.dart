@@ -65,8 +65,11 @@ class Updater {
       }
       if (!context.mounted) return;
       final assets = (latest['assets'] as Map?)?.cast<String, dynamic>() ?? const {};
+      final platforms = ((latest['platforms'] as List?) ?? const []).map((e) => e.toString()).toList();
       final key = _platformKey();
-      final url = assets[key]?.toString();
+      // 只提示"服务端确实有这个平台的包"，避免下载到不存在的东西
+      final hasPackage = platforms.isEmpty ? assets[key] != null : platforms.contains(key);
+      final url = hasPackage ? (assets[key]?.toString() ?? '/app/download?platform=$key') : null;
 
       final go = await showDialog<bool>(
         context: context,
@@ -108,7 +111,8 @@ class Updater {
     }
   }
 
-  static Future<void> _downloadAndShare(BuildContext context, String url, String fileName) async {
+  static Future<void> _downloadAndShare(
+      BuildContext context, String url, String fileName) async {
     final progress = ValueNotifier<double>(0);
     final detail = ValueNotifier<String>('准备中…');
 
@@ -136,8 +140,8 @@ class Updater {
     );
 
     try {
-      final path = await AppState.api.downloadUpdate(
-        url,
+      final path = await AppState.api.downloadAppPackage(
+        _platformKey(),
         fileName,
         onProgress: (received, total) {
           final mb = received / 1048576;
