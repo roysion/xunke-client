@@ -6,7 +6,7 @@
 import { fetchStreams } from "./streams.mjs";
 
 const cache = new Map(); // schoolId -> {at, rooms, live}
-const TTL = 10 * 60_000;
+const TTL = Number(process.env.HEALTH_TTL_MS || 30 * 60_000);
 
 async function countSchool(client, school) {
   const hit = cache.get(school.id);
