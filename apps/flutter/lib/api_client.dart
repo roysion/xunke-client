@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// BFF 客户端：客户端只与自建 BFF 通信（HTTPS）。
 ///
@@ -11,7 +12,7 @@ import 'package:http/io_client.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.25.0';
+const String kAppVersion = '0.26.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -386,6 +387,45 @@ class ApiClient {
       throw ApiException('截图失败：${res.statusCode}');
     }
     return res.bodyBytes;
+  }
+
+  /// 下载升级包到本地文件（带进度，容忍自签证书）。
+  Future<String> downloadUpdate(
+    String url,
+    String fileName, {
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final client = HttpClient();
+    client.badCertificateCallback = (cert, host, port) => true;
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set('User-Agent', 'xunke-client/$kAppVersion');
+      final res = await req.close();
+      if (res.statusCode != 200) {
+        throw ApiException('下载失败：HTTP ${res.statusCode}');
+      }
+      final total = res.contentLength;
+      final dir = await _updateDir();
+      final file = File('${dir.path}/$fileName');
+      final sink = file.openWrite();
+      var received = 0;
+      await for (final chunk in res) {
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+      await sink.close();
+      return file.path;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<Directory> _updateDir() async {
+    final dir = await getApplicationDocumentsDirectory();
+    final d = Directory('${dir.path}/update');
+    if (!await d.exists()) await d.create(recursive: true);
+    return d;
   }
 
   /// 删除录制
