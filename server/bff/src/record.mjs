@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { transcribeFile, pcmToWav } from "./iflytek.mjs";
+import { compositeFilter, audioFilter, CANVAS_W, CANVAS_H } from "./ffmpeg_lib.mjs";
 import { scoreLesson } from "./analysis.mjs";
 
 const DIR = process.env.RECORD_DIR || path.resolve(process.cwd(), "../../records");
@@ -275,6 +276,49 @@ export function startRecord({ url, urls, name, maxSeconds = 3600, owner = null }
   const list = Array.isArray(urls) && urls.length
     ? urls
     : [{ no: 12, label: "", url }];
+
+  // 多路：合成一个画面（左大右二），而不是分别录三个文件
+  if (list.length > 1) {
+    const args = ["-hide_banner", "-loglevel", "warning"];
+    for (const t of list) args.push("-i", t.url);
+    // 注意：-t 必须放输出侧。放输入侧只限制第一路，其余输入会跑完整段，导致一直编码不结束。
+    const vf = compositeFilter(list.length);
+    // 人声：教师(12)优先作为主音轨，电脑(20)始终混入
+    const humanIdx = list.findIndex((t) => t.no === 12);
+    const pcIdx = list.findIndex((t) => t.no === 20);
+    const audioIdx = [humanIdx >= 0 ? humanIdx : 0];
+    if (pcIdx >= 0 && pcIdx !== audioIdx[0]) audioIdx.push(pcIdx);
+    const af = audioFilter(audioIdx);
+    const filters = [vf.filter, af?.filter].filter(Boolean).join(";");
+    args.push("-filter_complex", filters, "-map", `[${vf.out}]`);
+    if (af) args.push("-map", `[${af.out}]`, "-c:a", "aac", "-b:a", "96k");
+    args.push("-t", String(maxSeconds),
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+      "-s", `${CANVAS_W}x${CANVAS_H}`, "-movflags", "+faststart", "-y", file);
+
+    const proc = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+    const job = {
+      id, name: name || safe, file, startedAt: Date.now(),
+      status: "recording", error: null, chunks: 0, segments: [], scores: [], marks: [], owner,
+      tracks: [], composite: true,
+    };
+    jobs.set(id, job);
+    proc.stderr.on("data", (d) => {
+      const t = d.toString();
+      if (/error|failed/i.test(t)) job.error = t.slice(0, 300);
+    });
+    proc.on("exit", (code) => {
+      job.status = code === 0 ? "done" : "failed";
+      job.stoppedAt = Date.now();
+      if (code !== 0 && !job.error) job.error = `ffmpeg exit ${code}`;
+      try { job.audioProc?.kill("SIGINT"); } catch {}
+      clearInterval(job.timer);
+      persist(job);
+    });
+    job.proc = proc;
+    startAudioPipeline(job, list[humanIdx >= 0 ? humanIdx : 0].url);
+    return { id, file, name: job.name, composite: true };
+  }
 
   const tracks = list.map((t, idx) => {
     const suffix = list.length > 1 ? `_${t.label || t.no}` : "";
