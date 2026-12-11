@@ -86,46 +86,99 @@ function wavHeader(pcmLength) {
 }
 
 /**
- * 自动清理：按保留天数 + 总容量上限删除旧录制。
- * 环境变量：RECORD_RETENTION_DAYS（默认 7）、RECORD_MAX_GB（默认 20）。
+ * 自动清理：只在磁盘剩余空间低于阈值时删旧录制。
+ *
+ * 环境变量：
+ *   RECORD_MIN_FREE_GB    低于该值触发清理（默认 20）
+ *   RECORD_TARGET_FREE_GB 清理到此值以上停止（默认 35）
+ *   RECORD_KEEP_HOURS     最近多少小时内的录制不删（默认 12）
+ *
+ * 策略：按时间从旧到新删，每个任务连同 .json/.pcm/多路文件一起删。
  */
-export function cleanupRecords({ retentionDays, maxGb } = {}) {
+export function cleanupRecords() {
   ensureDir();
-  const days = Number(retentionDays ?? process.env.RECORD_RETENTION_DAYS ?? 7);
-  const maxBytes = Number(maxGb ?? process.env.RECORD_MAX_GB ?? 20) * 1024 ** 3;
-  const cutoff = Date.now() - days * 86400_000;
+  const minFreeGb = Number(process.env.RECORD_MIN_FREE_GB ?? 20);
+  const targetGb = Number(process.env.RECORD_TARGET_FREE_GB ?? 35);
+  const keepHours = Number(process.env.RECORD_KEEP_HOURS ?? 12);
 
-  const files = fs.readdirSync(DIR)
-    .map((f) => {
-      const p = path.join(DIR, f);
-      try {
-        const st = fs.statSync(p);
-        return st.isFile() ? { path: p, size: st.size, mtime: st.mtimeMs, name: f } : null;
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
+  const free = freeBytes(DIR);
+  if (free === null) return { skipped: "无法读取磁盘信息" };
+  const freeGb = free / 1024 ** 3;
+  if (freeGb >= minFreeGb) {
+    return { freed: 0, freeGb: Math.round(freeGb * 10) / 10, reason: "剩余空间充足，未清理" };
+  }
+
+  // 按 id 归组，避免把同一任务的多路文件删一半
+  const groups = new Map(); // id -> {files:[], bytes, mtime}
+  for (const name of fs.readdirSync(DIR)) {
+    const m = /^(rec_\d+)/.exec(name);
+    const id = m ? m[1] : name;
+    const p = path.join(DIR, name);
+    let st;
+    try {
+      st = fs.statSync(p);
+    } catch {
+      continue;
+    }
+    if (!st.isFile()) continue;
+    const g = groups.get(id) || { files: [], bytes: 0, mtime: 0 };
+    g.files.push(p);
+    g.bytes += st.size;
+    g.mtime = Math.max(g.mtime, st.mtimeMs);
+    groups.set(id, g);
+  }
+
+  const cutoff = Date.now() - keepHours * 3600_000;
+  const ordered = [...groups.entries()]
+    .filter(([, g]) => g.mtime < cutoff) // 太新的不动
+    .sort((a, b) => a[1].mtime - b[1].mtime);
 
   const removed = [];
-  // 先按时间清理
-  for (const f of files.slice()) {
-    if (f.mtime < cutoff && !f.name.endsWith(".json")) {
-      try { fs.unlinkSync(f.path); removed.push(f.name); } catch {}
-      files.splice(files.indexOf(f), 1);
+  let currentFree = free;
+  for (const [id, g] of ordered) {
+    if (currentFree / 1024 ** 3 >= targetGb) break;
+    let freed = 0;
+    for (const f of g.files) {
+      try {
+        const size = fs.statSync(f).size;
+        fs.unlinkSync(f);
+        freed += size;
+      } catch {}
     }
+    jobs.delete(id);
+    currentFree += freed;
+    removed.push(id);
   }
-  // 再按总容量清理（从旧到新）
-  let total = files.reduce((a, b) => a + b.size, 0);
-  for (const f of files.sort((a, b) => a.mtime - b.mtime)) {
-    if (total <= maxBytes) break;
-    try {
-      fs.unlinkSync(f.path);
-      total -= f.size;
-      removed.push(f.name);
-    } catch {}
+
+  return {
+    removed: removed.length,
+    removedIds: removed.slice(0, 20),
+    freeGbBefore: Math.round(freeGb * 10) / 10,
+    freeGbAfter: Math.round((currentFree / 1024 ** 3) * 10) / 10,
+    policy: { minFreeGb, targetGb, keepHours },
+  };
+}
+
+/** 读取某目录所在文件系统的剩余字节数 */
+function freeBytes(dir) {
+  try {
+    const st = fs.statfsSync(dir);
+    return Number(st.bavail) * Number(st.bsize);
+  } catch {
+    return null;
   }
-  return { removed: removed.length, removedNames: removed.slice(0, 20), retentionDays: days, maxGb };
+}
+
+/** 录盘状态（给 /status 用） */
+export function recordStorage() {
+  const free = freeBytes(DIR);
+  return {
+    dir: DIR,
+    freeGb: free === null ? null : Math.round((free / 1024 ** 3) * 10) / 10,
+    minFreeGb: Number(process.env.RECORD_MIN_FREE_GB ?? 20),
+    targetGb: Number(process.env.RECORD_TARGET_FREE_GB ?? 35),
+    keepHours: Number(process.env.RECORD_KEEP_HOURS ?? 12),
+  };
 }
 
 export function listRecords() {
