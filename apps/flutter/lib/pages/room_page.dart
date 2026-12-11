@@ -10,6 +10,7 @@ import '../widgets/player_view.dart';
 import 'login_page.dart';
 import 'package:file_picker/file_picker.dart';
 
+import '../audio_focus.dart';
 import '../widgets/marquee_text.dart';
 import 'live_rooms_page.dart';
 import 'report_page.dart';
@@ -598,9 +599,12 @@ class _RoomPageState extends State<RoomPage> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: FilledButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const ReportPage()),
-                          ),
+                          onPressed: () {
+                            AudioFocus.pauseAll();
+                            Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const ReportPage()),
+                            );
+                          },
                           icon: const Icon(Icons.rule, size: 18),
                           label: const Text('内置六维'),
                         ),
@@ -618,9 +622,12 @@ class _RoomPageState extends State<RoomPage> {
               title: const Text('AI 分析报告'),
               subtitle: const Text('转写 → 量表评分 → 证据锚点'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ReportPage()),
-              ),
+              onTap: () {
+                AudioFocus.pauseAll();
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ReportPage()),
+                );
+              },
             ),
           ),
           const SizedBox(height: 8),
@@ -630,9 +637,12 @@ class _RoomPageState extends State<RoomPage> {
               title: const Text('录制记录'),
               subtitle: const Text('查看服务端录制的课堂视频'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const RecordsPage()),
-              ),
+              onTap: () {
+                AudioFocus.pauseAll();
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const RecordsPage()),
+                );
+              },
             ),
           ),
         ],
@@ -657,6 +667,7 @@ class _RoomPageState extends State<RoomPage> {
         rubric = await api.parseRubric(bytes);
       }
       if (!mounted) return;
+      AudioFocus.pauseAll();
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => ReportPage(rubric: rubric, title: '自定义量表 · ${f.name}'),
