@@ -12,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.31.0';
+const String kAppVersion = '0.32.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -31,6 +31,18 @@ class ApiClient {
         _http = _buildHttpClient(allowInsecureTls) {
     kStaticBaseUrl = baseUrl;
     kStaticAccessToken = this.accessToken;
+  }
+
+  /// 会话失效回调：由 AppState 注册，用于自动跳回登录页。
+  static void Function()? onSessionExpired;
+
+  /// 触发一次跳登录（防抖：短时间只跳一次）
+  static int _lastExpireNav = 0;
+  static void notifySessionExpired() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastExpireNav < 3000) return;
+    _lastExpireNav = now;
+    onSessionExpired?.call();
   }
 
   /// 供本地代理使用（同一进程内，非跨用户共享）
@@ -171,14 +183,39 @@ class ApiClient {
   }
 
   dynamic _decode(http.Response res) {
-    if (res.statusCode == 401) throw ApiException('会话已失效，请重新登录');
     final text = utf8.decode(res.bodyBytes);
+
+    if (res.statusCode == 401) {
+      notifySessionExpired();
+      throw SessionExpiredException('会话已失效，请重新登录');
+    }
     if (text.isEmpty) return null;
+
+    dynamic decoded;
     try {
-      return jsonDecode(text);
+      decoded = jsonDecode(text);
     } catch (_) {
       throw ApiException('响应解析失败');
     }
+
+    // BFF 的会话错误
+    if (decoded is Map && decoded['error'] != null) {
+      final msg = decoded['error'].toString();
+      if (msg.contains('会话无效') || msg.contains('会话已失效')) {
+        notifySessionExpired();
+        throw SessionExpiredException(msg);
+      }
+    }
+    // 平台令牌失效
+    if (decoded is Map) {
+      final code = decoded['code']?.toString();
+      final msg = decoded['message']?.toString() ?? '';
+      if (code == '-10000' || msg.contains('登录凭证失效') || msg.contains('重新登录')) {
+        notifySessionExpired();
+        throw SessionExpiredException(msg.isEmpty ? '登录已失效，请重新登录' : msg);
+      }
+    }
+    return decoded;
   }
 
   /// 教室列表（含 ifOnLive 直播标记）。
@@ -639,6 +676,11 @@ class ApiClient {
     }
     return (body as Map).cast<String, dynamic>();
   }
+}
+
+/// 会话失效：上层据此跳登录页。
+class SessionExpiredException extends ApiException {
+  SessionExpiredException(String message) : super(message);
 }
 
 class ApiException implements Exception {
