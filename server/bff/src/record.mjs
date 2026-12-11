@@ -286,8 +286,12 @@ export function startRecord({ url, urls, name, maxSeconds = 3600, owner = null }
     // 人声：教师(12)优先作为主音轨，电脑(20)始终混入
     const humanIdx = list.findIndex((t) => t.no === 12);
     const pcIdx = list.findIndex((t) => t.no === 20);
+    // 默认只录人声。电脑音频是教室扬声器的声音，麦克风会二次拾取，
+    // 两路一起录会产生明显回音（实测），需要时用 RECORD_MIX_PC=1 打开。
     const audioIdx = [humanIdx >= 0 ? humanIdx : 0];
-    if (pcIdx >= 0 && pcIdx !== audioIdx[0]) audioIdx.push(pcIdx);
+    if (process.env.RECORD_MIX_PC === "1" && pcIdx >= 0 && pcIdx !== audioIdx[0]) {
+      audioIdx.push(pcIdx);
+    }
     const af = audioFilter(audioIdx);
     const filters = [vf.filter, af?.filter].filter(Boolean).join(";");
     args.push("-filter_complex", filters, "-map", `[${vf.out}]`);
@@ -307,10 +311,12 @@ export function startRecord({ url, urls, name, maxSeconds = 3600, owner = null }
       const t = d.toString();
       if (/error|failed/i.test(t)) job.error = t.slice(0, 300);
     });
-    proc.on("exit", (code) => {
-      job.status = code === 0 ? "done" : "failed";
+    proc.on("exit", (code, signal) => {
+      // 主动停止时 ffmpeg 会被 SIGINT 结束，这属于正常收尾
+      const okEnd = code === 0 || signal === "SIGINT" || signal === "SIGTERM" || job.stopRequested;
+      job.status = okEnd ? "done" : "failed";
       job.stoppedAt = Date.now();
-      if (code !== 0 && !job.error) job.error = `ffmpeg exit ${code}`;
+      if (!okEnd && !job.error) job.error = `ffmpeg exit ${code ?? signal}`;
       try { job.audioProc?.kill("SIGINT"); } catch {}
       clearInterval(job.timer);
       persist(job);
@@ -334,9 +340,10 @@ export function startRecord({ url, urls, name, maxSeconds = 3600, owner = null }
       const text = d.toString();
       if (/error|failed/i.test(text)) track.error = text.slice(0, 200);
     });
-    proc.on("exit", (code) => {
-      track.status = code === 0 ? "done" : "failed";
-      if (code !== 0 && !track.error) track.error = `ffmpeg exit ${code}`;
+    proc.on("exit", (code, signal) => {
+      const okEnd = code === 0 || signal === "SIGINT" || signal === "SIGTERM" || job.stopRequested;
+      track.status = okEnd ? "done" : "failed";
+      if (!okEnd && !track.error) track.error = `ffmpeg exit ${code ?? signal}`;
       if (job.tracks.every((x) => x.status !== "recording")) {
         job.status = job.tracks.some((x) => x.status === "failed") ? "failed" : "done";
         job.stoppedAt = Date.now();
@@ -382,11 +389,12 @@ export function recordDetail(id) {
 export function deleteRecord(id, owner = null) {
   const j = jobs.get(id);
   const target = j ? j.file : null;
-  if (j && j.status === "recording") {
+  if (j && (j.status === "recording" || j.status === "stopping")) {
     for (const t of j.tracks || []) {
-      try { t.proc.kill("SIGINT"); } catch {}
+      try { t.proc.kill("SIGKILL"); } catch {}
     }
-    try { j.audioProc?.kill("SIGINT"); } catch {}
+    try { j.proc?.kill("SIGKILL"); } catch {}
+    try { j.audioProc?.kill("SIGKILL"); } catch {}
     clearInterval(j.timer);
   }
   // 不依赖内存里的路径：按 id 前缀扫描目录，删掉所有关联文件（mp4/pcm/json/多路后缀）
@@ -410,13 +418,29 @@ export function stopRecord(id, owner = null) {
   if (owner && job.owner && job.owner !== owner) {
     return { ok: false, message: "不是本人发起的录制" };
   }
-  if (job.status === "recording") {
+  if (job.status === "recording" || job.status === "stopping") {
+    // 合成录制用 job.proc（tracks 为空），必须一起杀，否则永远卡在 stopping
     for (const t of job.tracks || []) {
       try { t.proc.kill("SIGINT"); } catch {}
     }
-    job.status = "stopping";
-    clearInterval(job.timer);
+    try { job.proc?.kill("SIGINT"); } catch {}
     try { job.audioProc?.kill("SIGINT"); } catch {}
+    job.status = "stopping";
+    job.stopRequested = true; // 主动停止：退出码非 0 也算正常
+    clearInterval(job.timer);
+
+    // 看门狗：15 秒还没退出就强制结束，避免文件一直不封口
+    setTimeout(() => {
+      const j = jobs.get(id);
+      if (!j || j.status !== "stopping") return;
+      try { j.proc?.kill("SIGKILL"); } catch {}
+      for (const t of j.tracks || []) {
+        try { t.proc.kill("SIGKILL"); } catch {}
+      }
+      j.status = "done";
+      j.stoppedAt = Date.now();
+      persist(j);
+    }, 15000).unref?.();
   }
   return { ok: true };
 }
