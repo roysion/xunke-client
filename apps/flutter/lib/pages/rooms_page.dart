@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api_client.dart';
 import '../app_state.dart';
+import '../room_health_cache.dart';
 import 'login_page.dart';
 import 'quality_page.dart';
 import 'room_page.dart';
@@ -94,18 +95,21 @@ class _RoomsPageState extends State<RoomsPage> {
         _rooms = list;
         _loading = false;
       });
-      // 推流健康单独拉（较慢，先出列表再补状态）
-      if (mounted) setState(() => _healthLoading = true);
-      try {
-        final h = await api.roomHealth(sid);
-        if (!mounted) return;
-        final list = ((h['rooms'] as List?) ?? const []);
+      // 推流健康：30 分钟内复用缓存，避免每次进列表都全村探测
+      final cached = RoomHealthCache.get(sid);
+      if (cached.isNotEmpty) {
         setState(() {
-          _health = {
-            for (final r in list)
-              ((r as Map)['id']?.toString() ?? ''): r['streamOk'] == true,
-          };
-          _authError = h['authError']?.toString();
+          _health = cached;
+          _authError = RoomHealthCache.authError(sid);
+        });
+      }
+      if (mounted) setState(() => _healthLoading = !RoomHealthCache.isFresh(sid));
+      try {
+        final map = await RoomHealthCache.ensure(sid);
+        if (!mounted) return;
+        setState(() {
+          _health = map;
+          _authError = RoomHealthCache.authError(sid);
         });
       } catch (e) {
         // 推流状态失败只影响角标，不能把教室列表也丢掉
@@ -185,7 +189,15 @@ class _RoomsPageState extends State<RoomsPage> {
               ),
               icon: const Icon(Icons.grid_view_rounded),
             ),
-          if (!inPicker) IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+          if (!inPicker)
+            IconButton(
+              tooltip: '刷新（会重新探测推流）',
+              onPressed: () {
+                RoomHealthCache.clear(_current?['schoolId']?.toString());
+                _load();
+              },
+              icon: const Icon(Icons.refresh),
+            ),
         ],
       ),
       body: _body(inPicker),
