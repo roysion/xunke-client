@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import 'app_state.dart';
+import 'updater.dart';
 import 'pages/login_page.dart';
 import 'pages/settings_page.dart';
 import 'settings.dart';
@@ -21,6 +25,28 @@ class XunkeApp extends StatefulWidget {
 class _XunkeAppState extends State<XunkeApp> {
   // 仍是默认地址 = 用户没配过，直接进设置页，避免对着 127.0.0.1 登录失败。
   late bool _needSetup = AppState.settings.baseUrl == AppSettings.defaultBaseUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    // 启动 3 秒后静默检查更新（不阻塞界面；测试环境跳过，避免挂起定时器）
+    final inTest = Platform.environment['FLUTTER_TEST'] == 'true';
+    if (!inTest) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _updateTimer = Timer(const Duration(seconds: 3), () {
+          if (mounted) Updater.check(context);
+        });
+      });
+    }
+  }
+
+  Timer? _updateTimer;
+
+  @override
+  void dispose() {
+    _updateTimer?.cancel();
+    super.dispose();
+  }
 
   void _onConfigured() => setState(() => _needSetup = false);
 
