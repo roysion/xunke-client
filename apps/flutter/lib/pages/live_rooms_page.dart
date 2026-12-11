@@ -127,6 +127,23 @@ class RecordsPage extends StatefulWidget {
   State<RecordsPage> createState() => _RecordsPageState();
 }
 
+String _statusText(dynamic s) {
+  switch (s?.toString()) {
+    case 'recording':
+      return '录制中';
+    case 'stopping':
+      return '正在结束录制';
+    case 'done':
+      return '已完成';
+    case 'failed':
+      return '录制失败';
+    case 'interrupted':
+      return '被中断';
+    default:
+      return s?.toString() ?? '';
+  }
+}
+
 class _RecordsPageState extends State<RecordsPage> {
   List<Map<String, dynamic>>? _items;
   String? _error;
@@ -353,7 +370,7 @@ class _RecordsPageState extends State<RecordsPage> {
                               ],
                             ),
                             subtitle: Text(
-                              '${r['status']} · ${mb.toStringAsFixed(1)}MB'
+                              _statusText(r['status']) + ' · ${mb.toStringAsFixed(1)}MB'
                               '${r['marks'] != null && r['marks'] != 0 ? ' · 打点 ${r['marks']}' : ''}',
                               style: const TextStyle(fontSize: 12),
                             ),
@@ -389,16 +406,25 @@ class _RecordsPageState extends State<RecordsPage> {
                                 PopupMenuItem(value: 'delete', child: Text('删除')),
                               ],
                             ),
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => RecordPlayerPage(
-                                  name: r['name']?.toString() ?? '',
-                                  file: fileNameOf(r),
-                                  tracks: trackListOf(r),
-                                  recordId: id,
+                            onTap: () {
+                              final st = r['status']?.toString();
+                              if (st == 'recording' || st == 'stopping') {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('录制还在进行，结束后才能播放')),
+                                );
+                                return;
+                              }
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => RecordPlayerPage(
+                                    name: r['name']?.toString() ?? '',
+                                    file: fileNameOf(r),
+                                    tracks: trackListOf(r),
+                                    recordId: id,
+                                  ),
                                 ),
-                              ),
-                            ),
+                              );
+                            },
                           ),
                         );
                       },
