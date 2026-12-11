@@ -4,6 +4,8 @@ import '../api_client.dart';
 import '../app_state.dart';
 import '../settings.dart';
 import 'login_page.dart';
+import '../cache_manager.dart';
+import '../updater.dart';
 import 'status_page.dart';
 
 /// 服务器设置：地址/端口可改 + 连通性测试 + 自签证书开关。
@@ -182,6 +184,28 @@ class _SettingsPageState extends State<SettingsPage> {
             decoration: const InputDecoration(labelText: '讯飞 APISecret', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.cleaning_services_outlined),
+            title: const Text('清理缓存'),
+            subtitle: const Text('清除临时文件与图片缓存，设置和账号保留'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              final freed = await CacheManager.clearCache();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('已清理 ${(freed / 1048576).toStringAsFixed(1)} MB')),
+              );
+            },
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.system_update_alt),
+            title: const Text('检查更新'),
+            subtitle: Text('当前版本 v$kAppVersion'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Updater.check(context, silent: false),
+          ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.monitor_heart_outlined),
