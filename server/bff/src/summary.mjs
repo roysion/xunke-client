@@ -27,7 +27,7 @@ function todayRange() {
 export async function homeSummary(client) {
   if (cache.data && Date.now() - cache.at < CACHE_TTL_MS) return { ...cache.data, cached: true };
 
-  const schoolsRes = await client.json("edu-basic/public/school/page?pageNum=1&pageSize=1");
+  const schoolsRes = await client.json("edu-basic/public/school/page?pageIndex=1&pageSize=1");
   const schools = schoolsRes?.query?.recordCount ?? 0;
 
   const { ge, le } = todayRange();
@@ -62,7 +62,15 @@ export async function homeSummary(client) {
   let scanned = 0;
   const rooms = [];
   try {
-    const list = (await client.json("edu-basic/public/school/page?pageNum=1&pageSize=200"))?.data || [];
+    // 学校共 148 所、平台每页上限 100，必须翻页，否则会漏掉后 48 所（有设备的都在里面）
+    const list = [];
+    for (let page = 1; page <= 5; page++) {
+      const r = await client.json(`edu-basic/public/school/page?pageIndex=${page}&pageSize=100`);
+      const rows = r?.data || [];
+      list.push(...rows);
+      const total = r?.query?.recordCount;
+      if (rows.length < 100 || (typeof total === "number" && list.length >= total)) break;
+    }
     const per = await pool(list, 8, async (s) => {
       try {
         const r = await client.json(
