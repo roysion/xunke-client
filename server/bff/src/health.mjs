@@ -18,6 +18,19 @@ export async function schoolRoomHealth(client, schoolId) {
 
   let authError = null;
   const out = [];
+
+  // 先用一间教室探路：鉴权失败就不要把全校扫一遍（否则一间 6 次请求，很慢）
+  if (rooms.length) {
+    const probe = await fetchStatus(client, rooms[0].id, schoolId);
+    if (!probe.success && /凭证失效|权限不足|重新登录/.test(probe.message || "")) {
+      return {
+        schoolId,
+        rooms: rooms.map((r) => ({ id: r.id, name: r.name, ifOnLive: r.ifOnLive === true, streamOk: false, signals: 0, state: null })),
+        authError: probe.message || "登录已失效",
+        at: Date.now(),
+      };
+    }
+  }
   const queue = [...rooms];
   const worker = async () => {
     while (queue.length) {
