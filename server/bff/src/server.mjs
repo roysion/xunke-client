@@ -23,6 +23,7 @@ import { homeSummary, clearSummaryCache } from "./summary.mjs";
 import { openRoom } from "./rooms.mjs";
 import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords, recordDetail, loadPersistedRecords, deleteRecord } from "./record.mjs";
 import { chatAboutLesson } from "./chat.mjs";
+import { latestRelease } from "./update.mjs";
 import { readXlsx, rubricFromRows } from "./xlsx.mjs";
 import { schoolRoomHealth, clearHealthCache } from "./health.mjs";
 
@@ -39,7 +40,7 @@ const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.21.0";
+const SERVER_VERSION = "0.22.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -486,6 +487,16 @@ async function handle(req, res) {
     try {
       const signals = await roomSignals(session.client, id, url.searchParams.get("schoolId") || "0");
       return sendJson(res, 200, { signals });
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
+    }
+  }
+
+  // 版本检查（客户端自动升级）
+  if (p === "/app/latest" && req.method === "GET") {
+    try {
+      const latest = await latestRelease();
+      return sendJson(res, 200, latest);
     } catch (e) {
       return sendJson(res, 502, { error: String(e.message || e) });
     }
