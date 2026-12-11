@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'api_client.dart';
+import 'download_overlay.dart';
 import 'app_state.dart';
 
 /// 自动升级：App 内下载安装包，再弹出系统"用其他应用打开"。
@@ -113,66 +114,37 @@ class Updater {
 
   static Future<void> _downloadAndShare(
       BuildContext context, String url, String fileName) async {
-    final progress = ValueNotifier<double>(0);
-    final detail = ValueNotifier<String>('准备中…');
-
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        title: const Text('正在下载安装包'),
-        content: ValueListenableBuilder<double>(
-          valueListenable: progress,
-          builder: (_, v, __) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              LinearProgressIndicator(value: v == 0 ? null : v),
-              const SizedBox(height: 10),
-              ValueListenableBuilder<String>(
-                valueListenable: detail,
-                builder: (_, t, __) => Text(t, style: const TextStyle(fontSize: 12)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
+    DownloadOverlay.show(context);
     try {
       final path = await AppState.api.downloadAppPackage(
         _platformKey(),
         fileName,
-        onProgress: (received, total) {
-          final mb = received / 1048576;
-          if (total > 0) {
-            progress.value = received / total;
-            detail.value = '${mb.toStringAsFixed(1)} / ${(total / 1048576).toStringAsFixed(1)} MB';
-          } else {
-            detail.value = '${mb.toStringAsFixed(1)} MB';
-          }
-        },
+        onProgress: DownloadOverlay.update,
       );
-
+      DownloadOverlay.hide();
       if (!context.mounted) return;
-      Navigator.of(context, rootNavigator: true).pop(); // 关掉进度框
-
-      // 弹出系统面板：由用户选择用哪个 App 打开（侧载工具/文件管理器）
+      // 弹出系统面板，由用户选择侧载工具/文件管理器打开
       await Share.shareXFiles(
         [XFile(path)],
         subject: '在线巡课 $fileName',
         text: '下载完成，请选择用侧载工具或文件管理器打开',
       );
     } catch (e) {
-      if (!context.mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('下载失败：$e')),
-      );
-    } finally {
-      progress.dispose();
-      detail.dispose();
+      // 保留浮窗显示错误，3 秒后自动关闭
+      DownloadOverlay.showError(_friendlyError(e));
+      await Future.delayed(const Duration(seconds: 4));
+      DownloadOverlay.hide();
     }
+  }
+
+  static String _friendlyError(Object e) {
+    final text = e.toString();
+    if (text.contains('401') || text.contains('会话')) {
+      return '登录状态失效，请重新登录后再试';
+    }
+    if (text.contains('404')) return '服务器上还没有该安装包';
+    if (text.contains('不是安装包')) return '下载内容异常，请稍后重试';
+    return text.length > 80 ? text.substring(0, 80) : text;
   }
 
   /// 直接打开已下载目录（桌面端友好）
