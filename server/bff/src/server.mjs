@@ -23,7 +23,9 @@ import { homeSummary, clearSummaryCache } from "./summary.mjs";
 import { openRoom } from "./rooms.mjs";
 import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords, recordDetail, loadPersistedRecords, deleteRecord } from "./record.mjs";
 import { chatAboutLesson } from "./chat.mjs";
-import { latestRelease } from "./update.mjs";
+import { latestRelease, assetFor } from "./update.mjs";
+import { localPackageInfo, packagePath, latestLocalVersion } from "./packages.mjs";
+import { Readable } from "node:stream";
 import { compositeFilter } from "./ffmpeg_lib.mjs";
 import { spawn } from "node:child_process";
 import { readXlsx, rubricFromRows } from "./xlsx.mjs";
@@ -42,7 +44,7 @@ const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.27.0";
+const SERVER_VERSION = "0.28.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -564,12 +566,50 @@ async function handle(req, res) {
 
   // 版本检查（客户端自动升级）
   if (p === "/app/latest" && req.method === "GET") {
+    const local = localPackageInfo();
+    let remote = null;
     try {
-      const latest = await latestRelease();
-      return sendJson(res, 200, latest);
-    } catch (e) {
-      return sendJson(res, 502, { error: String(e.message || e) });
+      remote = await latestRelease();
+    } catch {
+      remote = null;
     }
+    if (!local.version && !remote) {
+      return sendJson(res, 502, { error: "无法获取版本信息" });
+    }
+    // 以本地包版本为准（能下载的才算数），没有本地包时退回 GitHub 版本
+    const version = local.version || remote?.version || "";
+    return sendJson(res, 200, {
+      version,
+      name: remote?.name || `在线巡课客户端 v${version}`,
+      notes: remote?.notes || "",
+      page: remote?.page || null,
+      platforms: local.platforms,
+      assets: Object.fromEntries(
+        (local.platforms.length ? local.platforms : Object.keys(local.files || {})).map((k) => [
+          k,
+          `/app/download?platform=${k}`,
+        ]),
+      ),
+    });
+  }
+
+  // 安装包下载中转：避免客户端直连 GitHub（国内不稳，且 iOS 可能拿到非二进制）
+  if (p === "/app/download" && req.method === "GET") {
+    if (!requireSession(req, res)) return;
+    const platform = url.searchParams.get("platform") || "";
+    const version = url.searchParams.get("version") || latestLocalVersion();
+    if (!version) return sendJson(res, 404, { error: "服务器上还没有安装包" });
+    const file = packagePath(version, platform);
+    if (!file) return sendJson(res, 404, { error: `v${version} 没有 ${platform} 安装包` });
+    const stat = fs.statSync(file);
+    res.writeHead(200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": stat.size,
+      "Content-Disposition": `attachment; filename="${path.basename(file)}"`,
+      "Accept-Ranges": "bytes",
+    });
+    log(`下载安装包 ${platform} v${version}（${Math.round(stat.size / 1048576)}MB）`);
+    return fs.createReadStream(file).pipe(res);
   }
 
   // 服务状态（可观测性）
