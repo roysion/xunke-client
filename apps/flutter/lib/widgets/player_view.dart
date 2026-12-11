@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../audio_focus.dart';
+
 /// 播放器封装（libmpv 内核）。
 ///
 /// 选 media_kit：同一内核在四端都能解 HLS/FLV。
@@ -44,12 +46,14 @@ class _PlayerViewState extends State<PlayerView> {
   StreamSubscription? _errSub;
   StreamSubscription? _playingSub;
   StreamSubscription? _widthSub;
+  late final void Function() _pauser = () => _player.pause();
 
   @override
   void initState() {
     super.initState();
     _player = Player();
     _controller = VideoController(_player);
+    AudioFocus.register(_pauser);
 
     _errSub = _player.stream.error.listen((e) {
       if (!mounted) return;
@@ -106,6 +110,7 @@ class _PlayerViewState extends State<PlayerView> {
 
   @override
   void dispose() {
+    AudioFocus.unregister(_pauser);
     _stallTimer?.cancel();
     _errSub?.cancel();
     _playingSub?.cancel();
@@ -116,9 +121,7 @@ class _PlayerViewState extends State<PlayerView> {
 
   @override
   Widget build(BuildContext context) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _player.setVolume(widget.muted ? 0 : 100);
-    });
+
     return Stack(
       fit: StackFit.expand,
       children: [
