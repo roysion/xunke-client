@@ -12,7 +12,10 @@ import '../widgets/player_view.dart';
 import 'login_page.dart';
 import 'package:file_picker/file_picker.dart';
 
+import 'dart:typed_data';
+
 import '../audio_focus.dart';
+import '../save_image.dart';
 import '../widgets/marquee_text.dart';
 import 'live_rooms_page.dart';
 import 'report_page.dart';
@@ -516,6 +519,13 @@ class _RoomPageState extends State<RoomPage> {
         ),
         actions: [
           IconButton(
+            tooltip: '截图（三画面合成）',
+            onPressed: _snapping ? null : _snapshot,
+            icon: _snapping
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.photo_camera_outlined),
+          ),
+          IconButton(
             tooltip: '快速切换教室',
             onPressed: _quickSwitch,
             icon: const Icon(Icons.swap_horiz),
@@ -716,6 +726,25 @@ class _RoomPageState extends State<RoomPage> {
   }
 
 
+
+  bool _snapping = false;
+
+  /// 三画面合成截图（直播与录制中都可用）
+  Future<void> _snapshot() async {
+    if (_snapping) return;
+    setState(() => _snapping = true);
+    try {
+      final bytes = await api.roomSnapshot(_equipmentId, widget.schoolId);
+      final msg = await saveImageBytes(Uint8List.fromList(bytes));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('截图失败：$e')));
+    } finally {
+      if (mounted) setState(() => _snapping = false);
+    }
+  }
 
   /// 快速切换：直接列出**当前学校**的教室，选一个原地替换。
   Future<void> _quickSwitch() async {
