@@ -428,6 +428,8 @@ class RecordPlayerPage extends StatefulWidget {
 class _RecordPlayerPageState extends State<RecordPlayerPage> {
   final List<VideoPlayerController> _ctrls = [];
   final List<Map<String, dynamic>> _tracks = [];
+  final Set<int> _ready = {};
+  final Map<int, String> _trackError = {};
   int _main = 0;
   bool _loading = true;
   String? _error;
@@ -449,10 +451,17 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
             {'no': 0, 'label': '画面', 'file': widget.file},
           ];
     try {
+      // 先占位显示界面，再并行初始化各画面
       for (final t in list) {
-        final name = t['file']?.toString() ?? widget.file;
-        final ui = await LocalProxy.recordUri(name);
-        VideoPlayerController c;
+        _tracks.add({...t, 'file': t['file']?.toString() ?? widget.file});
+      }
+      if (mounted) setState(() => _loading = false);
+
+      Future<void> initOne(int idx) async {
+        final name = _tracks[idx]['file'] as String;
+        try {
+          final ui = await LocalProxy.recordUri(name);
+          VideoPlayerController c;
         try {
           c = VideoPlayerController.networkUrl(ui);
           await c.initialize().timeout(const Duration(seconds: 12));
@@ -468,27 +477,32 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
           await c.initialize();
         }
         await c.setLooping(false);
-        // 只让主画面出声，避免多路叠加
-        await c.setVolume(_tracks.length == 0 ? 1 : 0);
-        _ctrls.add(c);
-        _tracks.add({...t, 'file': name});
+        await c.setVolume(idx == 0 ? 1 : 0);
+        if (!mounted) return;
+        setState(() {
+          while (_ctrls.length <= idx) {
+            _ctrls.add(c); // 占位，保证顺序
+          }
+          _ctrls[idx] = c;
+          _ready.add(idx);
+        });
+        if (idx == 0) await c.play();
+        } catch (e) {
+          if (mounted) setState(() => _trackError[idx] = '该路暂无画面');
+          debugPrint('轨道 $name 初始化失败: $e');
+        }
       }
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _main = 0;
-      });
-      if (_ctrls.isNotEmpty) await _ctrls[0].play();
+
+      await Future.wait(List.generate(_tracks.length, initOne));
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
   }
 
-  Future<void> _selectMain(int i) async {
+  /// 切换主画面只改布局，**不动音量**——改音量会触发 iOS 音频会话重建，表现为卡顿。
+  void _selectMain(int i) {
+    if (i == _main) return;
     setState(() => _main = i);
-    for (var k = 0; k < _ctrls.length; k++) {
-      await _ctrls[k].setVolume(k == i ? 1 : 0);
-    }
   }
 
   bool get _playing => _ctrls.isNotEmpty && _ctrls[_main].value.isPlaying;
@@ -555,6 +569,27 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
   }
 
   Widget _video(int i) {
+    if (_trackError.containsKey(i)) {
+      return ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: Text(_trackError[i]!,
+              style: const TextStyle(color: Colors.white38, fontSize: 11)),
+        ),
+      );
+    }
+    if (!_ready.contains(i) || i >= _ctrls.length) {
+      return const ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white54),
+          ),
+        ),
+      );
+    }
     final c = _ctrls[i];
     return FittedBox(
       fit: BoxFit.contain,
