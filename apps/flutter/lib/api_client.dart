@@ -12,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.27.0';
+const String kAppVersion = '0.28.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -389,6 +389,18 @@ class ApiClient {
     return res.bodyBytes;
   }
 
+  /// 下载升级包（走自建 BFF 中转，文件名与类型由服务端保证）。
+  Future<String> downloadAppPackage(
+    String platform,
+    String fileName, {
+    void Function(int received, int total)? onProgress,
+  }) =>
+      downloadUpdate(
+        Uri.parse('$baseUrl/app/download').replace(queryParameters: {'platform': platform}).toString(),
+        fileName,
+        onProgress: onProgress,
+      );
+
   /// 下载升级包到本地文件（带进度，容忍自签证书）。
   Future<String> downloadUpdate(
     String url,
@@ -400,6 +412,9 @@ class ApiClient {
     try {
       final req = await client.getUrl(Uri.parse(url));
       req.headers.set('User-Agent', 'xunke-client/$kAppVersion');
+      req.headers.set('X-Access-Token', accessToken);
+      final sid = _session;
+      if (sid != null) req.headers.set('Authorization', 'Bearer $sid');
       final res = await req.close();
       if (res.statusCode != 200) {
         throw ApiException('下载失败：HTTP ${res.statusCode}');
@@ -415,6 +430,24 @@ class ApiClient {
         onProgress?.call(received, total);
       }
       await sink.close();
+
+      // 校验：避免把错误页/文本当成安装包保存（此前 iOS 下载到的是文本）
+      final head = await file.openRead(0, 8).first;
+      final isZip = head.length >= 2 && head[0] == 0x50 && head[1] == 0x4B;
+      final isDeb = head.length >= 8 && String.fromCharCodes(head.take(8)) == '!<arch>\n';
+      if (!isZip && !isDeb) {
+        final text = String.fromCharCodes(head.take(4));
+        try {
+          await file.delete();
+        } catch (_) {}
+        throw ApiException('下载内容不是安装包（开头：$text），请稍后重试');
+      }
+      if (received < 1024 * 100) {
+        try {
+          await file.delete();
+        } catch (_) {}
+        throw ApiException('安装包过小（${received ~/ 1024}KB），可能下载不完整');
+      }
       return file.path;
     } finally {
       client.close(force: true);
