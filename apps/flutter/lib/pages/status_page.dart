@@ -46,7 +46,7 @@ class _StatusPageState extends State<StatusPage> {
   Widget build(BuildContext context) {
     final s = _s;
     final rec = (s?['records'] as Map?)?.cast<String, dynamic>() ?? const {};
-    final retention = (s?['retention'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final storage = (s?['storage'] as Map?)?.cast<String, dynamic>() ?? const {};
     final errs = (s?['recentErrors'] as List?) ?? const [];
 
     return Scaffold(
@@ -92,7 +92,10 @@ class _StatusPageState extends State<StatusPage> {
                             _row('在线会话', '${s['sessions']} 个（${s['sessionMaxAge_h']} 小时过期）'),
                             _row('录制文件', '${rec['count']} 个 / ${rec['totalMb']}MB'),
                             _row('正在录制', '${rec['recording']} 路'),
-                            _row('保留策略', '${retention['days']} 天 · 上限 ${retention['maxGb']}G'),
+                            _row('录制盘剩余', '${storage['freeGb'] ?? '-'} G'),
+                            _row('清理策略',
+                                '低于 ${storage['minFreeGb']}G 时清理到 ${storage['targetGb']}G'
+                                '（${storage['keepHours']} 小时内不删）'),
                           ],
                         ),
                       ),
