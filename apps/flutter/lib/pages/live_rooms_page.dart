@@ -567,13 +567,16 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
       final id = widget.recordId;
       if (id != null) {
         final at = _ready.isEmpty ? 0 : _ctrls[_main].value.position.inSeconds;
-        final bytes = await api.recordSnapshotAt(id, at);
-        final msg = await saveImageBytes(Uint8List.fromList(bytes));
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(msg)),
-        );
-        return;
+        try {
+          final bytes = await api.recordSnapshotAt(id, at);
+          final msg = await saveImageBytes(Uint8List.fromList(bytes));
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+          return;
+        } catch (e) {
+          // 合成截图失败（合成录制已含三画面时不必再合成）时退回本地抓帧
+          debugPrint('服务端截图失败，改用本地抓帧: $e');
+        }
       }
       final c = _ctrls[_main];
       final at = c.value.position.inSeconds;
@@ -626,7 +629,8 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
         }
         await Gal.putVideo(f.path, album: '巡课录制');
         where = '相册「巡课录制」';
-      } catch (_) {
+      } catch (e) {
+        debugPrint('保存到相册失败: $e');
         final dir = await getApplicationDocumentsDirectory();
         final saved = File('${dir.path}/$clipName');
         await saved.writeAsBytes(bytes);
@@ -739,8 +743,7 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
                     ],
                   ),
                 )
-              : ListView(
-                  padding: const EdgeInsets.all(12),
+              : Column(
                   children: [
                     AspectRatio(
                       aspectRatio: 16 / 9,
@@ -804,9 +807,11 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
                     if (_ctrls.isNotEmpty)
-                      ValueListenableBuilder<VideoPlayerValue>(
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: ValueListenableBuilder<VideoPlayerValue>(
                         valueListenable: _ctrls[_main],
                         builder: (_, v, __) => Column(
                           children: [
@@ -842,6 +847,7 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
                               ],
                             ),
                           ],
+                        ),
                         ),
                       ),
                   ],
