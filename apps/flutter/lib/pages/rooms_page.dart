@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../api_client.dart';
 import '../app_state.dart';
 import 'login_page.dart';
 import 'quality_page.dart';
@@ -97,6 +98,9 @@ class _RoomsPageState extends State<RoomsPage> {
           };
           _authError = h['authError']?.toString();
         });
+      } catch (e) {
+        // 推流状态失败只影响角标，不能把教室列表也丢掉
+        if (mounted) setState(() => _authError = '$e');
       } finally {
         if (mounted) setState(() => _healthLoading = false);
       }
@@ -233,6 +237,36 @@ class _RoomsPageState extends State<RoomsPage> {
     if (rooms.isEmpty) {
       return Column(
         children: [
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('没有教室数据', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 4),
+                Text(
+                  '学校 ID：${_current?['schoolId'] ?? '-'}\n'
+                  '接口返回：${all.length} 间\n'
+                  '客户端版本：v$kAppVersion\n'
+                  '服务端：${AppState.settings.baseUrl}'
+                  '${_error != null ? '\n错误：$_error' : ''}',
+                  style: const TextStyle(fontSize: 11, height: 1.5),
+                ),
+                const SizedBox(height: 6),
+                TextButton.icon(
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('重试', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+          ),
           if (_healthLoading)
             const Padding(
               padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
