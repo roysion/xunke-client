@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'app_state.dart';
+import 'audio_focus.dart';
 import 'updater.dart';
 import 'pages/login_page.dart';
 import 'pages/settings_page.dart';
@@ -54,6 +55,7 @@ class _XunkeAppState extends State<XunkeApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: '在线巡课',
+      navigatorObservers: [_PauseAudioObserver()],
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -64,5 +66,14 @@ class _XunkeAppState extends State<XunkeApp> {
           ? SettingsPage(isFirstRun: true, onDone: _onConfigured)
           : const LoginPage(),
     );
+  }
+}
+
+/// 任何页面压栈都先暂停正在播放的声音（直播间/录制回放都适用）。
+class _PauseAudioObserver extends NavigatorObserver {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    AudioFocus.pauseAll();
+    super.didPush(route, previousRoute);
   }
 }
