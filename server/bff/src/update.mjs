@@ -19,6 +19,15 @@ function pickAssets(assets) {
   };
 }
 
+/** 取某平台安装包的直链与建议文件名 */
+export function assetFor(release, platform) {
+  const assets = release.assets || {};
+  const url = assets[platform];
+  if (!url) return null;
+  const name = decodeURIComponent(url.split("/").pop() || "").split("?")[0];
+  return { url, name };
+}
+
 export async function latestRelease() {
   if (cache.data && Date.now() - cache.at < TTL) return cache.data;
   const res = await fetch(API, {
