@@ -1,12 +1,18 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+
 import 'account_store.dart';
 import 'cache_manager.dart';
+import 'pages/login_page.dart';
 import 'api_client.dart';
 import 'settings.dart';
 
 /// 全局状态（简化版；正式版换 Riverpod/Provider）。
 class AppState {
+  /// 全局导航键：会话失效时用它跳回登录页
+  static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
   static AppSettings settings = AppSettings(
     baseUrl: AppSettings.defaultBaseUrl,
     allowInsecureTls: true,
@@ -30,6 +36,9 @@ class AppState {
     } catch (_) {}
     settings = await AppSettings.load();
     api = _build();
+    ApiClient.onSessionExpired = () {
+      handleSessionExpired();
+    };
   }
 
   /// 退出登录：丢弃服务端会话并清空本机账号缓存。
@@ -38,6 +47,21 @@ class AppState {
       await api.logout();
     } catch (_) {}
     await AccountStore.clear();
+  }
+
+  /// 会话失效：清本地会话并跳登录页
+  static Future<void> handleSessionExpired() async {
+    try {
+      await api.logout();
+    } catch (_) {}
+    api.clearSession();
+    await AccountStore.clear();
+    final nav = navigatorKey.currentState;
+    if (nav == null) return;
+    nav.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+      (r) => false,
+    );
   }
 
   static ApiClient _build() => ApiClient(
@@ -71,6 +95,9 @@ class AppState {
     );
     await settings.save();
     api = _build();
+    ApiClient.onSessionExpired = () {
+      handleSessionExpired();
+    };
   }
 }
 
