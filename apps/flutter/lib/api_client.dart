@@ -12,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.33.0';
+const String kAppVersion = '0.34.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -246,14 +246,35 @@ class ApiClient {
   }
 
   /// 学校列表（区域账号需要先选学校）。
-  Future<List<Map<String, dynamic>>> schools() async {
-    final r = await get('edu-basic/public/school/page',
-        query: {'pageNum': '1', 'pageSize': '200'});
-    if (r is Map && r['data'] is List) {
-      return (r['data'] as List).cast<Map<String, dynamic>>();
+  /// 学校概览（含每所学校的教室数，服务端已按数量排序）
+  Future<Map<String, dynamic>> schoolOverview() async {
+    final res = await _http
+        .get(Uri.parse('$baseUrl/schools/overview'), headers: _auth)
+        .timeout(const Duration(seconds: 180));
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (res.statusCode != 200) {
+      throw ApiException((body as Map)['error']?.toString() ?? '获取学校列表失败');
     }
-    throw ApiException('获取学校列表失败');
+    return (body as Map).cast<String, dynamic>();
   }
+
+  /// 学校列表：平台每页最多 100 条，必须翻页拉全（共 148 所，有设备的在第 2 页）。
+  Future<List<Map<String, dynamic>>> schools({int pageSize = 100}) async {
+    final all = <Map<String, dynamic>>[];
+    var page = 1;
+    while (page <= 20) {
+      final r = await get('edu-basic/public/school/page',
+          query: {'pageIndex': '$page', 'pageSize': '$pageSize'});
+      final data = (r is Map && r['data'] is List) ? (r['data'] as List) : const [];
+      all.addAll(data.cast<Map<String, dynamic>>());
+      final total = ((r is Map ? r['query'] : null) as Map?)?['recordCount'];
+      final recordCount = total is num ? total.toInt() : all.length;
+      if (data.length < pageSize || all.length >= recordCount) break;
+      page += 1;
+    }
+    return all;
+  }
+
 
   /// 教室内各教室的推流健康（能否拉到流）。
   Future<Map<String, dynamic>> roomHealth(String schoolId, {bool refresh = false}) async {
