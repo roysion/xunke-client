@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
+import '../audio_focus.dart';
+
 /// 原生 HLS 播放器（iOS=AVPlayer，Android=ExoPlayer）。
 ///
 /// 为什么要有它：media_kit(libmpv) 在 iOS 上实测"playing=true 但不出画面"，
@@ -21,10 +23,13 @@ class _NativeHlsViewState extends State<NativeHlsView> {
   VideoPlayerController? _c;
   String? _error;
   bool _ready = false;
+  bool? _lastMuted;
+  late final void Function() _pauser = () => _c?.pause();
 
   @override
   void initState() {
     super.initState();
+    AudioFocus.register(_pauser);
     _open();
   }
 
@@ -61,6 +66,7 @@ class _NativeHlsViewState extends State<NativeHlsView> {
 
   @override
   void dispose() {
+    AudioFocus.unregister(_pauser);
     _c?.dispose();
     super.dispose();
   }
@@ -68,10 +74,13 @@ class _NativeHlsViewState extends State<NativeHlsView> {
   @override
   Widget build(BuildContext context) {
     // 兜底：每次重建都重新应用音量，避免上游状态变化时漏设导致两路声音叠加
-    final vol = widget.muted ? 0.0 : 1.0;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _c?.setVolume(vol);
-    });
+    // 只在静音状态真正变化时设置音量，避免频繁调用导致音频卡顿
+    if (_lastMuted != widget.muted) {
+      _lastMuted = widget.muted;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _c?.setVolume(widget.muted ? 0 : 1);
+      });
+    }
     if (_error != null) {
       return ColoredBox(
         color: Colors.black87,
