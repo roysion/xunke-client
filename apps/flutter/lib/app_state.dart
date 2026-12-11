@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'account_store.dart';
+import 'cache_manager.dart';
 import 'api_client.dart';
 import 'settings.dart';
 
@@ -13,6 +16,18 @@ class AppState {
   static late ApiClient api;
 
   static Future<void> init() async {
+    // 升级后首次启动：清缓存，保留设置与配置（测试环境跳过）
+    final inTest = Platform.environment['FLUTTER_TEST'] == 'true';
+    if (inTest) {
+      // 测试里没有 path_provider 实现，直接跳过
+    } else
+    try {
+      final upgraded = await CacheManager.onVersionChange();
+      if (upgraded) {
+        // ignore: avoid_print
+        print('已升级到 $kAppVersion，缓存已清理（设置保留）');
+      }
+    } catch (_) {}
     settings = await AppSettings.load();
     api = _build();
   }
