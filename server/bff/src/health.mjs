@@ -5,7 +5,7 @@
 import { fetchStreams, fetchStatus } from "./streams.mjs";
 
 const cache = new Map(); // schoolId -> {at, data}
-const TTL = 60_000;
+const TTL = Number(process.env.HEALTH_TTL_MS || 30 * 60_000); // 30 分钟内复用探测结果
 
 export async function schoolRoomHealth(client, schoolId) {
   const hit = cache.get(schoolId);
