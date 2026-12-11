@@ -26,16 +26,19 @@ class LocalProxy {
     server.listen(_handle);
   }
 
-  /// 录制文件的本地可播地址
+  /// 录制文件的本地可播地址。
+  /// 路径刻意带上 .mp4：AVPlayer 依赖扩展名推断容器类型，
+  /// 用 /rec?name=... 这种无扩展名 URL 会报 "Could not connect to the server"。
   static Future<Uri> recordUri(String fileName) async {
     await ensureStarted();
-    return Uri.parse('http://127.0.0.1:$_port/rec?name=${Uri.encodeComponent(fileName)}');
+    final safe = fileName.replaceAll('/', '_');
+    return Uri.parse('http://127.0.0.1:$_port/rec/${Uri.encodeComponent(safe)}');
   }
 
   static Future<void> _handle(HttpRequest req) async {
     try {
       final path = req.uri.path;
-      if (path == '/rec') {
+      if (path.startsWith('/rec/')) {
         await _proxyRecord(req);
       } else if (path == '/snap') {
         await _proxySnapshot(req);
@@ -53,7 +56,9 @@ class LocalProxy {
   }
 
   static Future<void> _proxyRecord(HttpRequest req) async {
-    final name = req.uri.queryParameters['name'] ?? '';
+    // 从路径里取文件名（已带 .mp4）
+    var name = Uri.decodeComponent(req.uri.path.replaceFirst('/rec/', ''));
+    if (name.isEmpty) name = req.uri.queryParameters['name'] ?? '';
     final client = HttpClient();
     client.badCertificateCallback = (cert, host, port) => true;
     try {
