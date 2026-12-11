@@ -6,6 +6,8 @@ import 'package:share_plus/share_plus.dart';
 
 import 'api_client.dart';
 import 'download_overlay.dart';
+import 'tips.dart';
+import 'update_banner.dart';
 import 'app_state.dart';
 
 /// 自动升级：App 内下载安装包，再弹出系统"用其他应用打开"。
@@ -68,41 +70,24 @@ class Updater {
       final assets = (latest['assets'] as Map?)?.cast<String, dynamic>() ?? const {};
       final platforms = ((latest['platforms'] as List?) ?? const []).map((e) => e.toString()).toList();
       final key = _platformKey();
-      // 只提示"服务端确实有这个平台的包"，避免下载到不存在的东西
       final hasPackage = platforms.isEmpty ? assets[key] != null : platforms.contains(key);
-      final url = hasPackage ? (assets[key]?.toString() ?? '/app/download?platform=$key') : null;
+      if (!hasPackage) {
+        if (!silent && context.mounted) {
+          showTip(context, '新版本 v$version 暂无本平台安装包', error: true);
+        }
+        return;
+      }
 
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('发现新版本 v$version'),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('当前版本 v$kAppVersion',
-                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                const SizedBox(height: 8),
-                Text((latest['notes'] ?? '').toString(),
-                    style: const TextStyle(fontSize: 12)),
-                if (url == null) ...[
-                  const SizedBox(height: 8),
-                  const Text('当前平台暂无安装包',
-                      style: TextStyle(fontSize: 12, color: Colors.orange)),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('稍后')),
-            if (url != null)
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('下载')),
-          ],
-        ),
+      // 常驻提示条：点「升级」才进入下载浮窗
+      UpdateBanner.show(
+        context,
+        version: version,
+        current: kAppVersion,
+        onUpgrade: () => _downloadAndShare(context, '', _fileNameFor(key, version)),
       );
-      if (go != true || url == null || !context.mounted) return;
-
-      await _downloadAndShare(context, url, _fileNameFor(key, version));
+      if (!silent && context.mounted) {
+        showTip(context, '发现新版本 v$version');
+      }
     } catch (_) {
       if (!silent && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
