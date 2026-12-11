@@ -190,22 +190,24 @@ class _RoomPageState extends State<RoomPage> {
       }
       setState(() {
         _signals = sig;
-        _audioNo = audio;
+        _audioNo = audio ?? 13; // 探测不到也用固定默认，避免切画面改音频
       });
     } catch (_) {
       // 探测失败不影响播放，默认用主画面音频
     }
   }
 
+  /// 音频策略（与"哪个画面在左边"完全无关）：
+  ///   电脑画面音频始终保留
+  ///   人声只留一路：学生画面正常→学生，否则教师画面正常→教师
+  ///   探测失败时按"学生优先、教师兜底"的固定规则，避免随主画面漂移
   bool _isMuted(int index) {
     final streams = _streams ?? const [];
     if (index >= streams.length) return true;
     final no = (streams[index]['streamNo'] as num?)?.toInt();
-    final probed = _signals.isNotEmpty;
-    if (!probed) return index != _main; // 探测失败：只让主画面出声，避免叠加
     if (no == 20) return false; // 电脑画面音频始终保留
-    if (_audioNo == null) return index != _main; // 没有任何画面正常：保留主画面
-    return no != _audioNo;
+    final human = _audioNo ?? 13; // 默认按学生路
+    return no != human;
   }
 
   String _label(Map<String, dynamic> s) {
