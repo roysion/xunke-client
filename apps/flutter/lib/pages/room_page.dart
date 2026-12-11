@@ -46,6 +46,7 @@ class _RoomPageState extends State<RoomPage> {
   int _main = 0; // 主画面在 _streams 中的下标
   int? _audioNo; // 当前选用的音频信号号（12/13）
   List<Map<String, dynamic>> _signals = const []; // 各路画面健康
+  bool _pcAudio = false; // 电脑画面声音（默认关，开了可能有回声）
   String? _recordId;
   int _recordSec = 0;
   Timer? _recTimer;
@@ -208,8 +209,9 @@ class _RoomPageState extends State<RoomPage> {
     final streams = _streams ?? const [];
     if (index >= streams.length) return true;
     final no = (streams[index]['streamNo'] as num?)?.toInt();
-    if (no == 20) return false; // 电脑画面音频始终保留
-    final human = _audioNo ?? 13; // 默认按学生路
+    // 电脑画面音频默认关闭：它和教师麦克风会在同一教室形成回声
+    if (no == 20) return !_pcAudio;
+    final human = _audioNo ?? 13;
     return no != human;
   }
 
@@ -582,6 +584,16 @@ class _RoomPageState extends State<RoomPage> {
                         onSelected: (_) => setState(() => _main = i),
                       ),
                   ],
+                ),
+              ),
+              IconButton(
+                tooltip: _pcAudio ? '关闭电脑声音' : '打开电脑声音',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _pcAudio = !_pcAudio),
+                icon: Icon(
+                  _pcAudio ? Icons.volume_up : Icons.volume_off,
+                  size: 18,
+                  color: _pcAudio ? Theme.of(context).colorScheme.primary : Colors.grey,
                 ),
               ),
               if (mainUrl != null)
