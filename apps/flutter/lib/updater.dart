@@ -108,11 +108,13 @@ class Updater {
       );
       DownloadOverlay.hide();
       if (!context.mounted) return;
-      // 弹出系统面板，由用户选择侧载工具/文件管理器打开
+      final sizeMb = (File(path).lengthSync() / 1048576).toStringAsFixed(1);
+      showTip(context, '已下载 $fileName（$sizeMb MB）');
+      // 弹出系统面板：明确 mimeType，避免 iOS 把它当成纯文本
       await Share.shareXFiles(
-        [XFile(path)],
+        [XFile(path, mimeType: 'application/octet-stream', name: fileName)],
         subject: '在线巡课 $fileName',
-        text: '下载完成，请选择用侧载工具或文件管理器打开',
+        text: '安装包已保存：$fileName（$sizeMb MB）。请选择 Sideloadly / AltStore 打开并安装。',
       );
     } catch (e) {
       // 保留浮窗显示错误，3 秒后自动关闭
