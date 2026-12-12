@@ -53,27 +53,26 @@ class _RoomsPageState extends State<RoomsPage> {
   bool _showEmptySchools = false;
   int _schoolsWithRooms = 0;
   int _streamingSchools = 0;
+  final Map<String, Map<String, dynamic>> _schoolStats = {};
+  int _loadedStats = 0;
 
+  /// 先出学校列表（快），再按显示顺序逐个补推流/教室数（慢）
   Future<void> _loadSchools() async {
     setState(() {
       _loading = true;
       _error = null;
       _schools = null;
+      _schoolStats.clear();
+      _loadedStats = 0;
     });
     try {
-      // 用带教室数的概览：全区 148 所学校里只有 34 所有设备，
-      // 默认只显示有教室的，避免用户挨个点开发现是空的
-      final ov = await api.schoolOverview();
-      final list = ((ov['schools'] as List?) ?? const [])
-          .map((e) => (e as Map).cast<String, dynamic>())
-          .toList();
+      final list = await api.schools();
       if (!mounted) return;
       setState(() {
         _schools = list;
-        _schoolsWithRooms = (ov['withRooms'] as num?)?.toInt() ?? 0;
-        _streamingSchools = (ov['streamingSchools'] as num?)?.toInt() ?? 0;
         _loading = false;
       });
+      _loadSchoolStats(list);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -82,6 +81,43 @@ class _RoomsPageState extends State<RoomsPage> {
       });
     }
   }
+
+  /// 按列表顺序逐个拉取（并发 3），每拿到一所就刷新一行
+  Future<void> _loadSchoolStats(List<Map<String, dynamic>> schools) async {
+    final queue = [...schools];
+    Future<void> worker() async {
+      while (queue.isNotEmpty) {
+        if (!mounted) return;
+        final s = queue.removeAt(0);
+        final sid = s['id']?.toString();
+        if (sid == null) continue;
+        try {
+          final h = await AppState.api.roomHealth(sid);
+          final rooms = ((h['rooms'] as List?) ?? const []);
+          final ok = rooms.where((r) => (r as Map)['streamOk'] == true).length;
+          if (!mounted) return;
+          setState(() {
+            _schoolStats[sid] = {'rooms': rooms.length, 'streamOk': ok};
+            _loadedStats += 1;
+          });
+        } catch (_) {
+          if (mounted) setState(() => _loadedStats += 1);
+        }
+      }
+    }
+
+    await Future.wait(List.generate(3, (_) => worker()));
+    if (!mounted) return;
+    setState(() {
+      _schoolsWithRooms = _schoolStats.values
+          .where((v) => ((v['rooms'] as num?)?.toInt() ?? 0) > 0)
+          .length;
+      _streamingSchools = _schoolStats.values
+          .where((v) => ((v['streamOk'] as num?)?.toInt() ?? 0) > 0)
+          .length;
+    });
+  }
+
 
   Future<void> _load() async {
     final sid = _current?['schoolId']?.toString();
@@ -144,20 +180,39 @@ class _RoomsPageState extends State<RoomsPage> {
         title: Text(inPicker ? '选择学校' : (_current?['schoolName']?.toString() ?? '教室')),
         bottom: inPicker && (_schools?.isNotEmpty ?? false)
             ? PreferredSize(
-                preferredSize: const Size.fromHeight(42),
+                preferredSize: const Size.fromHeight(58),
                 child: Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text('有教室 $_schoolsWithRooms 所 · 推流正常 $_streamingSchools 所',
-                          style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                      const SizedBox(width: 12),
+                      if (_loadedStats < (_schools?.length ?? 0))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: LinearProgressIndicator(
+                            value: (_schools?.isEmpty ?? true)
+                                ? null
+                                : _loadedStats / _schools!.length,
+                            minHeight: 2,
+                          ),
+                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            _loadedStats < (_schools?.length ?? 0)
+                                ? '正在获取推流情况 $_loadedStats/${_schools?.length ?? 0}'
+                                : '有教室 $_schoolsWithRooms 所 · 推流正常 $_streamingSchools 所',
+                            style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          ),
+                          const SizedBox(width: 12),
                       FilterChip(
                         visualDensity: VisualDensity.compact,
                         label: const Text('含无教室的学校', style: TextStyle(fontSize: 11)),
                         selected: _showEmptySchools,
                         onSelected: (v) => setState(() => _showEmptySchools = v),
+                      ),
+                        ],
                       ),
                     ],
                   ),
@@ -244,7 +299,11 @@ class _RoomsPageState extends State<RoomsPage> {
     final all = _schools ?? const <Map<String, dynamic>>[];
     final list = _showEmptySchools
         ? all
-        : all.where((s) => ((s['rooms'] as num?)?.toInt() ?? 0) > 0).toList();
+        : all.where((s) {
+            final st = _schoolStats[s['id']?.toString()];
+            if (st == null) return true; // 还没探测到的先保留，避免列表跳动
+            return ((st['rooms'] as num?)?.toInt() ?? 0) > 0;
+          }).toList();
     if (list.isEmpty) return const Center(child: Text('没有可见学校'));
     return ListView.separated(
       itemCount: list.length,
@@ -255,8 +314,10 @@ class _RoomsPageState extends State<RoomsPage> {
           leading: const Icon(Icons.school_outlined),
           title: Text(s['name']?.toString() ?? ''),
           subtitle: Text(
-            '推流正常 ${(s['streamOk'] as num?)?.toInt() ?? 0} 间'
-            ' · 共 ${(s['rooms'] as num?)?.toInt() ?? 0} 间',
+            _schoolStats[s['id']?.toString()] == null
+                ? '正在获取推流情况…'
+                : '推流正常 ${(_schoolStats[s['id']?.toString()]!['streamOk'] as num?)?.toInt() ?? 0} 间'
+                    ' · 共 ${(_schoolStats[s['id']?.toString()]!['rooms'] as num?)?.toInt() ?? 0} 间',
             style: const TextStyle(fontSize: 12),
           ),
           trailing: const Icon(Icons.chevron_right),
