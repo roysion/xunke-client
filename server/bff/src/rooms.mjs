@@ -1,101 +1,98 @@
-// 教室开流：对齐移动端网页的真实流程。
+// 教室开流：查状态 → 必要时启动 → 取流。
 //
-// 关键发现（读 mobile.html JS + 客户端诊断）：
-//   1) 区域账号必须同时带 `targetSchoolId`（要看的学校）与 `schoolId`（令牌作用域，通常 0），
-//      只带 schoolId 会被判「当前账号权限不足」。
-//   2) 设备没在推流时，网页端会调 startLiveF 主动启动推流，再取流。
-//
-// 因此这里对每个调用做参数矩阵重试，并把每次结果记入 attempts，方便客户端排错。
+// 重要经验（踩过的坑）：
+//   平台的 stream/streamF 每调用一次可能占用设备的一条"推流地址"，
+//   反复用不同参数组合重试会把配额用尽，报「设备推流地址已达上限」。
+//   所以这里严格限制调用次数：每个接口最多 1–2 次，且只带实测有效的参数。
+
+import { fetchStatus, fetchStreams } from "./streams.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function variants(schoolId) {
-  const list = [
-    { schoolId: "0", targetSchoolId: schoolId },
-    { schoolId: "0" },
-    { schoolId },
-    { schoolId, targetSchoolId: schoolId },
-  ];
-  // 去重（schoolId 可能就是 0）
-  const seen = new Set();
-  return list.filter((v) => {
-    const k = JSON.stringify(v);
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
-}
+// 记录哪些教室刚因配额失败，短时间内不再重复尝试
+const quotaCooldown = new Map(); // id -> timestamp
+const COOLDOWN_MS = 60_000;
 
-async function call(client, path, params, schoolId, attempts) {
-  for (const v of variants(schoolId)) {
-    const qs = new URLSearchParams({ ...params, ...v }).toString();
-    let r;
-    try {
-      r = await client.json(`${path}?${qs}`);
-    } catch (e) {
-      r = { success: false, message: String(e.message || e) };
-    }
-    const n = Array.isArray(r.data) ? r.data.length : r.data ?? null;
-    const relogin = r.code === "-10000" || /登录凭证失效/.test(r.message || "");
-    attempts.push({
-      step: path.split("/").pop(),
-      params: v,
-      ok: r.success,
-      n,
-      code: r.code ?? undefined,
-      msg: r.success ? undefined : r.message,
-      relogin: relogin || undefined,
-    });
-    if (r.success) return r;
-  }
-  return { success: false, message: "所有参数组合均失败" };
-}
+const QUOTA_RE = /推流地址已达上限|已达上限|no available|limit/i;
 
 export async function openRoom(client, { equipmentId, schoolId = "0" }) {
   const attempts = [];
-  let status = await call(client, "edu-live/protect/recordEquipment/queryStatusF", { id: equipmentId }, schoolId, attempts);
+  const since = quotaCooldown.get(equipmentId);
+  if (since && Date.now() - since < COOLDOWN_MS) {
+    return {
+      ok: false,
+      started: false,
+      status: null,
+      streams: [],
+      attempts,
+      message: "设备推流通道刚被占满，请 1 分钟后重试",
+      retryAfterSec: Math.ceil((COOLDOWN_MS - (Date.now() - since)) / 1000),
+    };
+  }
 
+  // 1) 状态（一次，内部只在鉴权失败时停止）
+  const st = await fetchStatus(client, equipmentId, schoolId);
+  attempts.push({ step: "queryStatusF", ok: st.success, state: st.data, msg: st.message });
+  const state = st.success ? st.data : null;
+
+  if (st.success && state === 0) {
+    return {
+      ok: false, started: false, status: 0, streams: [], attempts,
+      message: "设备离线（平台状态 0）",
+    };
+  }
+
+  // 2) 未开播才启动，且只启动一次
   let started = false;
-  if (!status.success || status.data !== 1) {
-    const s = await call(client, "edu-live/protect/recordEquipment/startLiveF", { id: equipmentId }, schoolId, attempts);
-    started = !!s.success;
+  if (!st.success || state !== 1) {
+    const qs = new URLSearchParams({ id: equipmentId, schoolId: "0" }).toString();
+    try {
+      const r = await client.json(`edu-live/protect/recordEquipment/startLiveF?${qs}`);
+      started = r.success === true;
+      attempts.push({ step: "startLiveF", ok: r.success, msg: r.message });
+    } catch (e) {
+      attempts.push({ step: "startLiveF", ok: false, msg: String(e.message || e) });
+    }
     if (started) {
+      // 等设备起来，最多 6 次 × 1.2s
       for (let i = 0; i < 6; i++) {
         await sleep(1200);
-        const st = await call(client, "edu-live/protect/recordEquipment/queryStatusF", { id: equipmentId }, schoolId, attempts);
-        if (st.success && st.data === 1) {
-          status = st;
-          break;
-        }
+        const s2 = await fetchStatus(client, equipmentId, schoolId);
+        if (s2.success && s2.data === 1) break;
       }
     }
   }
 
-  const streamPaths = [
-    ["edu-live/protect/recordEquipment/streamF", { id: equipmentId }],
-    ["edu-live/protect/recordEquipment/stream", { recordEquipmentId: equipmentId }],
-    ["edu-live/protect/live/liveStream", { id: equipmentId }],
-  ];
-  for (const [path, params] of streamPaths) {
-    const r = await call(client, path, params, schoolId, attempts);
-    if (r.success && Array.isArray(r.data) && r.data.length > 0) {
-      return { ok: true, started, status: status?.data ?? null, streams: r.data, attempts };
+  // 3) 取流：只调 stream 一次；配额报错时等 3 秒再试一次
+  for (let round = 0; round < 2; round++) {
+    const r = await fetchStreams(client, equipmentId, schoolId, { maxVariants: 1 });
+    attempts.push({ step: "stream", ok: r.ok, n: r.streams.length, msg: r.attempts?.[0]?.msg });
+    if (r.ok && r.streams.length) {
+      quotaCooldown.delete(equipmentId);
+      return { ok: true, started, status: 1, streams: r.streams, attempts };
     }
+    const quota = QUOTA_RE.test(String(r.attempts?.[0]?.msg || ""));
+    if (quota) {
+      quotaCooldown.set(equipmentId, Date.now());
+      if (round === 0) {
+        await sleep(3000);
+        continue;
+      }
+      return {
+        ok: false, started, status: state, streams: [], attempts,
+        message: "设备推流通道已满（平台侧限制），请隔 1 分钟再试",
+        retryAfterSec: 60,
+      };
+    }
+    break;
   }
 
-  const needRelogin = attempts.some((a) => a.relogin);
   return {
     ok: false,
     started,
-    status: status?.data ?? null,
+    status: state,
     streams: [],
     attempts,
-    relogin: needRelogin || undefined,
-    message: needRelogin
-      ? "登录凭证已失效，请重新登录后重试"
-      :
-      status?.success && status.data === 0
-        ? "设备离线（平台状态 0）"
-        : "已尝试启动直播并取流，仍无画面",
+    message: started ? "已启动直播但仍无画面，请稍后重试" : "取流失败",
   };
 }
