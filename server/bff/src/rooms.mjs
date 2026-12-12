@@ -64,12 +64,24 @@ export async function openRoom(client, { equipmentId, schoolId = "0" }) {
   }
 
   // 3) 取流：只调 stream 一次；配额报错时等 3 秒再试一次
+  // 设备启动直播后各路画面是陆续上线的，第一次可能只拿到 1 路，
+  // 这里在「少于 3 路」时补查一次（查询不占推流配额）。
   for (let round = 0; round < 2; round++) {
     const r = await fetchStreams(client, equipmentId, schoolId, { maxVariants: 1 });
     attempts.push({ step: "stream", ok: r.ok, n: r.streams.length, msg: r.attempts?.[0]?.msg });
     if (r.ok && r.streams.length) {
       quotaCooldown.delete(equipmentId);
-      return { ok: true, started, status: 1, streams: r.streams, attempts };
+      if (r.streams.length >= 3) {
+        return { ok: true, started, status: 1, streams: r.streams, attempts };
+      }
+      // 只有 1–2 路：等 2.5 秒再查一次，看其他画面是否上线
+      await sleep(2500);
+      const again = await fetchStreams(client, equipmentId, schoolId, { maxVariants: 1 });
+      attempts.push({ step: "stream(retry)", ok: again.ok, n: again.streams.length });
+      if (again.ok && again.streams.length > r.streams.length) {
+        return { ok: true, started, status: 1, streams: again.streams, attempts };
+      }
+      return { ok: true, started, status: 1, streams: r.streams, attempts, partial: true };
     }
     const quota = QUOTA_RE.test(String(r.attempts?.[0]?.msg || ""));
     if (quota) {
