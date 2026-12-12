@@ -52,6 +52,7 @@ class _RoomsPageState extends State<RoomsPage> {
 
   bool _showEmptySchools = false;
   int _schoolsWithRooms = 0;
+  int _streamingSchools = 0;
 
   Future<void> _loadSchools() async {
     setState(() {
@@ -70,6 +71,7 @@ class _RoomsPageState extends State<RoomsPage> {
       setState(() {
         _schools = list;
         _schoolsWithRooms = (ov['withRooms'] as num?)?.toInt() ?? 0;
+        _streamingSchools = (ov['streamingSchools'] as num?)?.toInt() ?? 0;
         _loading = false;
       });
     } catch (e) {
@@ -148,7 +150,7 @@ class _RoomsPageState extends State<RoomsPage> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text('有教室 $_schoolsWithRooms 所',
+                      Text('有教室 $_schoolsWithRooms 所 · 推流正常 $_streamingSchools 所',
                           style: const TextStyle(fontSize: 12, color: Colors.grey)),
                       const SizedBox(width: 12),
                       FilterChip(
@@ -253,8 +255,8 @@ class _RoomsPageState extends State<RoomsPage> {
           leading: const Icon(Icons.school_outlined),
           title: Text(s['name']?.toString() ?? ''),
           subtitle: Text(
-            '${(s['rooms'] as num?)?.toInt() ?? 0} 间教室'
-            '${(s['live'] as num?) != null && (s['live'] as num) > 0 ? ' · 在播 ${s['live']}' : ''}',
+            '推流正常 ${(s['streamOk'] as num?)?.toInt() ?? 0} 间'
+            ' · 共 ${(s['rooms'] as num?)?.toInt() ?? 0} 间',
             style: const TextStyle(fontSize: 12),
           ),
           trailing: const Icon(Icons.chevron_right),
