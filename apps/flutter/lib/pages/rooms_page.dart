@@ -82,6 +82,23 @@ class _RoomsPageState extends State<RoomsPage> {
     }
   }
 
+  /// 教室数多的排前面；还没探测到的保持在后面（按原顺序）
+  void _resortSchools() {
+    final list = _schools;
+    if (list == null) return;
+    int roomsOf(Map<String, dynamic> s) {
+      final st = _schoolStats[s['id']?.toString()];
+      if (st == null) return -1; // 未知排最后
+      return (st['rooms'] as num?)?.toInt() ?? 0;
+    }
+    list.sort((a, b) {
+      final ra = roomsOf(a);
+      final rb = roomsOf(b);
+      if (ra != rb) return rb.compareTo(ra);
+      return (a['name']?.toString() ?? '').compareTo(b['name']?.toString() ?? '');
+    });
+  }
+
   /// 按列表顺序逐个拉取（并发 3），每拿到一所就刷新一行
   Future<void> _loadSchoolStats(List<Map<String, dynamic>> schools) async {
     final queue = [...schools];
@@ -109,6 +126,7 @@ class _RoomsPageState extends State<RoomsPage> {
     await Future.wait(List.generate(3, (_) => worker()));
     if (!mounted) return;
     setState(() {
+      _resortSchools();
       _schoolsWithRooms = _schoolStats.values
           .where((v) => ((v['rooms'] as num?)?.toInt() ?? 0) > 0)
           .length;
