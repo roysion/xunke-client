@@ -18,9 +18,12 @@ const VARIANTS = (schoolId) => {
  * 取教室各路信号。返回 {ok, streams, attempts}
  * streams: [{streamNo, hls, flv, ...}]
  */
-export async function fetchStreams(client, equipmentId, schoolId = "0") {
+export async function fetchStreams(client, equipmentId, schoolId = "0", { maxVariants = 3 } = {}) {
   const attempts = [];
+  let tried = 0;
   for (const v of VARIANTS(schoolId)) {
+    if (tried >= maxVariants) break;
+    tried += 1;
     const qs = new URLSearchParams({ recordEquipmentId: equipmentId, ...v }).toString();
     try {
       const r = await client.json(`edu-live/protect/recordEquipment/stream?${qs}`);
