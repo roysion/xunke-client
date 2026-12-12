@@ -555,7 +555,18 @@ class _RoomPageState extends State<RoomPage> {
           else if (streams.length >= 2)
             _threeUp()
           else if (streams.length == 1)
-            AspectRatio(aspectRatio: 16 / 9, child: _player(0, big: true))
+            Column(
+              children: [
+                AspectRatio(aspectRatio: 16 / 9, child: _player(0, big: true)),
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    '当前只检测到 1 路画面（其他信号可能未开启或正在启动），点「取流」可重试',
+                    style: TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ),
+              ],
+            )
           else
             const AspectRatio(
               aspectRatio: 16 / 9,
