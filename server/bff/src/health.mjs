@@ -5,7 +5,26 @@
 import { fetchStreams, fetchStatus } from "./streams.mjs";
 
 const cache = new Map(); // schoolId -> {at, data}
+const roomCache = new Map(); // roomId -> {at, state, streamOk}
 const TTL = Number(process.env.HEALTH_TTL_MS || 30 * 60_000); // 30 分钟内复用探测结果
+
+/** 单间教室的状态（30 分钟内复用），state: 0=离线，其它=在线可拉流 */
+export async function roomStatus(client, id, schoolId = "0") {
+  const hit = roomCache.get(id);
+  if (hit && Date.now() - hit.at < TTL) return hit;
+  let state = null;
+  try {
+    const st = await fetchStatus(client, id, schoolId);
+    if (st.success) state = st.data;
+  } catch {}
+  const rec = { at: Date.now(), state, online: state !== null && state !== 0 };
+  roomCache.set(id, rec);
+  return rec;
+}
+
+export function clearRoomStatusCache() {
+  roomCache.clear();
+}
 
 export async function schoolRoomHealth(client, schoolId) {
   const hit = cache.get(schoolId);
