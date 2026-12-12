@@ -3,7 +3,7 @@
 // 为什么需要：全区 148 所学校里只有少数装了录播设备，
 // 而且有设备的学校排在第 2 页。用户挨个点开找教室体验很差。
 
-import { fetchStreams } from "./streams.mjs";
+import { roomStatus } from "./health.mjs";
 
 const cache = new Map(); // schoolId -> {at, rooms, live}
 const TTL = Number(process.env.HEALTH_TTL_MS || 30 * 60_000);
@@ -16,7 +16,19 @@ async function countSchool(client, school) {
       `edu-live/public/recordEquipment/page?schoolId=${school.id}&pageNum=1&pageSize=100`,
     );
     const rooms = r?.data || [];
-    const data = { rooms: rooms.length, live: rooms.filter((x) => x.ifOnLive === true).length };
+    // 推流正常 = 设备在线（状态非 0），能在需要时拉到流
+    const statuses = await Promise.all(
+      rooms.map((x) => roomStatus(client, x.id, school.id)),
+    );
+    const streamOk = statuses.filter((s) => s.online).length;
+    if (rooms.length && statuses.every((s) => s.state === null)) {
+      authError = "设备状态查询失败（登录可能已过期）";
+    }
+    const data = {
+      rooms: rooms.length,
+      streamOk,
+      live: rooms.filter((x) => x.ifOnLive === true).length,
+    };
     cache.set(school.id, { at: Date.now(), data });
     return { id: school.id, name: school.name, ...data, cached: false };
   } catch {
@@ -24,7 +36,10 @@ async function countSchool(client, school) {
   }
 }
 
+let authError = null;
+
 export async function schoolOverview(client) {
+  authError = null;
   const schools = [];
   for (let page = 1; page <= 5; page++) {
     const r = await client.json(`edu-basic/public/school/page?pageIndex=${page}&pageSize=100`);
@@ -44,11 +59,14 @@ export async function schoolOverview(client) {
   };
   await Promise.all(Array.from({ length: 10 }, worker));
 
-  // 有教室的排前面，同数量按名称
-  out.sort((a, b) => (b.rooms - a.rooms) || a.name.localeCompare(b.name, "zh"));
+  // 推流正常的排前面，其次教室多的，最后按名称
+  out.sort((a, b) =>
+    (b.streamOk - a.streamOk) || (b.rooms - a.rooms) || a.name.localeCompare(b.name, "zh"));
   return {
     total: out.length,
     withRooms: out.filter((s) => s.rooms > 0).length,
+    streamingSchools: out.filter((s) => s.streamOk > 0).length,
+    authError,
     schools: out,
     at: Date.now(),
   };
