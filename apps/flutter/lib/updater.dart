@@ -109,12 +109,42 @@ class Updater {
       DownloadOverlay.hide();
       if (!context.mounted) return;
       final sizeMb = (File(path).lengthSync() / 1048576).toStringAsFixed(1);
-      showTip(context, '已下载 $fileName（$sizeMb MB）');
-      // 弹出系统面板：明确 mimeType，避免 iOS 把它当成纯文本
+
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('安装包已下载'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$fileName（$sizeMb MB）',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              const Text(
+                '文件已保存到「文件」App → 我的 iPhone → 在线巡课。\n'
+                '点下面的按钮可把它交给 Sideloadly / AltStore 安装。',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('知道了')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('用其他应用打开')),
+          ],
+        ),
+      );
+      if (go != true || !context.mounted) return;
+
+      // 只分享文件本身：带上 text 会让 iOS 额外生成一条"纯文本"，
+      // 分享面板就会出现「纯文本 + 文稿」两项，看起来像下错了。
+      final box = context.findRenderObject() as RenderBox?;
       await Share.shareXFiles(
         [XFile(path, mimeType: 'application/octet-stream', name: fileName)],
-        subject: '在线巡课 $fileName',
-        text: '安装包已保存：$fileName（$sizeMb MB）。请选择 Sideloadly / AltStore 打开并安装。',
+        subject: fileName,
+        sharePositionOrigin: box == null
+            ? null
+            : box.localToGlobal(Offset.zero) & box.size,
       );
     } catch (e) {
       // 保留浮窗显示错误，3 秒后自动关闭
