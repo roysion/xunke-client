@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../widgets/marquee_text.dart';
 import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
@@ -76,7 +78,7 @@ class _LiveRoomsPageState extends State<LiveRoomsPage> {
                       final r = rooms[i];
                       return ListTile(
                         leading: const Icon(Icons.videocam, color: Colors.green),
-                        title: Text(r['room']?.toString() ?? ''),
+                        title: MarqueeText(r['room']?.toString() ?? ''),
                         subtitle: Text(r['school']?.toString() ?? '', style: const TextStyle(fontSize: 12)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.of(context).push(
@@ -694,7 +696,7 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.name),
+        title: MarqueeText(widget.name, style: Theme.of(context).textTheme.titleMedium),
         actions: [
           IconButton(
             tooltip: '和 AI 聊聊这段录制',
