@@ -2,7 +2,7 @@
 //
 // 用 recordEquipment/stream 探一次（轻量，不解码），60 秒缓存。
 
-import { fetchStreams, fetchStatus } from "./streams.mjs";
+import { fetchStatus } from "./streams.mjs";
 
 const cache = new Map(); // schoolId -> {at, data}
 const roomCache = new Map(); // roomId -> {at, state, streamOk}
@@ -31,56 +31,38 @@ export async function schoolRoomHealth(client, schoolId) {
   if (hit && Date.now() - hit.at < TTL) return { ...hit.data, cached: true };
 
   const eqRes = await client.json(
-    `edu-live/public/recordEquipment/page?schoolId=${schoolId}&pageNum=1&pageSize=200`,
+    `edu-live/public/recordEquipment/page?schoolId=${schoolId}&pageIndex=1&pageSize=100`,
   );
   const rooms = eqRes.data || [];
-
-  let authError = null;
-  const out = [];
-
-  // 先用一间教室探路：鉴权失败就不要把全校扫一遍（否则一间 6 次请求，很慢）
-  if (rooms.length) {
-    const probe = await fetchStatus(client, rooms[0].id, schoolId);
-    if (!probe.success && /凭证失效|权限不足|重新登录/.test(probe.message || "")) {
-      return {
-        schoolId,
-        rooms: rooms.map((r) => ({ id: r.id, name: r.name, ifOnLive: r.ifOnLive === true, streamOk: false, signals: 0, state: null })),
-        authError: probe.message || "登录已失效",
-        at: Date.now(),
-      };
-    }
+  if (!rooms.length) {
+    const empty = { schoolId, rooms: [], authError: null, at: Date.now() };
+    cache.set(schoolId, { at: Date.now(), data: empty });
+    return empty;
   }
+
+  // 复用 roomStatus 的 30 分钟缓存：学校列表批量统计时已经把状态查过了，
+  // 这里直接命中，不再逐间重新探测（否则 100 间教室要等很久）。
+  let authError = null;
   const queue = [...rooms];
+  const out = [];
   const worker = async () => {
     while (queue.length) {
       const r = queue.shift();
-      // 关键：平台 stream 接口只对"正在直播"的设备返回地址，
-      // 未开播的教室要先用 startLiveF 启动才拿得到流（网页端就是这么做的）。
-      // 所以判断"可拉流"要看设备状态：0=离线，其它=在线可启动。
-      let state = null;
-      let streamOk = false;
-      let signals = 0;
-      try {
-        const st = await fetchStatus(client, r.id, schoolId);
-        if (st.success) state = st.data;
-        const s = await fetchStreams(client, r.id, schoolId, { maxVariants: 1 });
-        signals = s.streams.length;
-        streamOk = s.ok || (state !== null && state !== 0);
-        if (!st.success && !s.ok) {
-          const msg = st.message || "";
-          if (/凭证失效|权限不足|重新登录/.test(msg)) {
-            authError = msg;
-          } else if (!msg) {
-            authError = authError || "平台未返回设备状态（登录可能已失效）";
-          }
-        }
-      } catch {
-        streamOk = false;
+      const st = await roomStatus(client, r.id, schoolId);
+      if (st.state === null) {
+        authError = authError || "平台未返回设备状态（登录可能已失效）";
       }
-      out.push({ id: r.id, name: r.name, ifOnLive: r.ifOnLive === true, streamOk, signals, state });
+      out.push({
+        id: r.id,
+        name: r.name,
+        ifOnLive: r.ifOnLive === true,
+        streamOk: st.online,
+        signals: 0,
+        state: st.state,
+      });
     }
   };
-  await Promise.all(Array.from({ length: 6 }, worker));
+  await Promise.all(Array.from({ length: 8 }, worker));
 
   const data = { schoolId, rooms: out, authError, at: Date.now() };
   cache.set(schoolId, { at: Date.now(), data });
