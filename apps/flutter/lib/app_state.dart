@@ -49,19 +49,29 @@ class AppState {
     await AccountStore.clear();
   }
 
-  /// 会话失效：清本地会话并跳登录页
+  /// 会话失效：清会话并跳登录页。
+  ///
+  /// 注意：**不清已保存的账号密码**——用户回来登录时要能自动预填。
+  static bool _redirecting = false;
+
   static Future<void> handleSessionExpired() async {
-    try {
-      await api.logout();
-    } catch (_) {}
-    api.clearSession();
-    await AccountStore.clear();
+    if (_redirecting) return;
     final nav = navigatorKey.currentState;
     if (nav == null) return;
-    nav.pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginPage()),
-      (r) => false,
-    );
+    _redirecting = true;
+    try {
+      try {
+        await api.logout();
+      } catch (_) {}
+      api.clearSession();
+      nav.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LoginPage()),
+        (r) => false,
+      );
+    } finally {
+      // 给导航留出时间，避免并发请求重复跳转
+      Future.delayed(const Duration(seconds: 2), () => _redirecting = false);
+    }
   }
 
   static ApiClient _build() => ApiClient(
