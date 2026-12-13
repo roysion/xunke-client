@@ -14,7 +14,7 @@ const run = promisify(execFile);
 const CACHE_TTL_MS = Number(process.env.HEALTH_TTL_MS || 30 * 60_000); // 30 分钟
 const cache = new Map(); // roomId -> {at, data}
 
-const LABELS = { 12: "教师画面", 13: "学生区", 20: "电脑画面" };
+const LABELS = { 12: "教师画面", 13: "学生画面", 20: "电脑画面" };
 
 async function probeStream(url, timeoutMs = 20000) {
   if (!url) return { ok: false, yavg: null, reason: "无地址" };
