@@ -63,7 +63,7 @@ export async function schoolRoomHealth(client, schoolId) {
       try {
         const st = await fetchStatus(client, r.id, schoolId);
         if (st.success) state = st.data;
-        const s = await fetchStreams(client, r.id, schoolId);
+        const s = await fetchStreams(client, r.id, schoolId, { maxVariants: 1 });
         signals = s.streams.length;
         streamOk = s.ok || (state !== null && state !== 0);
         if (!st.success && !s.ok) {
