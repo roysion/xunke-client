@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { PlatformClient } from "./platform.mjs";
 import { transcribeFileChunked, mockTranscribe, asrConfigFromEnv } from "./iflytek.mjs";
 import { scoreLesson, engineAvailable } from "./analysis.mjs";
-import { roomQuality, clearQualityCache, roomSignals } from "./quality.mjs";
+import { roomQuality, roomQualityBatch, clearQualityCache, roomSignals } from "./quality.mjs";
 import { homeSummary, clearSummaryCache } from "./summary.mjs";
 import { openRoom } from "./rooms.mjs";
 import { startRecord, stopRecord, listRecords, liveState, markRecord, cleanupRecords, recordDetail, loadPersistedRecords, deleteRecord, recordStorage } from "./record.mjs";
@@ -45,7 +45,7 @@ const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.46.0";
+const SERVER_VERSION = "0.47.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -695,7 +695,10 @@ async function handle(req, res) {
     if (!schoolId) return sendJson(res, 400, { error: "缺少 schoolId" });
     try {
       if (url.searchParams.get("refresh") === "1") clearQualityCache(schoolId);
-      const data = await roomQuality(session.client, schoolId);
+      const ids = (url.searchParams.get("ids") || "").split(",").map((x) => x.trim()).filter(Boolean);
+      const data = ids.length
+        ? await roomQualityBatch(session.client, schoolId, ids.slice(0, 10))
+        : await roomQuality(session.client, schoolId);
       return sendJson(res, 200, data);
     } catch (e) {
       return sendJson(res, 502, { error: String(e.message || e) });
