@@ -31,6 +31,7 @@ import { spawn } from "node:child_process";
 import { readXlsx, rubricFromRows } from "./xlsx.mjs";
 import { schoolRoomHealth, clearHealthCache } from "./health.mjs";
 import { schoolOverview, schoolsStats } from "./overview.mjs";
+import { probeRoom } from "./probe.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONF = path.join(HERE, "..", "conf");
@@ -45,7 +46,7 @@ const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.48.0";
+const SERVER_VERSION = "0.49.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -545,6 +546,23 @@ async function handle(req, res) {
       if (url.searchParams.get("refresh") === "1") clearSummaryCache();
       const data = await homeSummary(session.client);
       return sendJson(res, 200, data);
+    } catch (e) {
+      return sendJson(res, 502, { error: String(e.message || e) });
+    }
+  }
+
+  // 取流诊断：返回平台各接口的原始返回（排障用）
+  if (p === "/rooms/probe" && req.method === "GET") {
+    const sid = sidFrom(req);
+    const session = sid ? sessions.get(sid) : null;
+    if (!session) return sendJson(res, 401, { error: "会话无效或已过期" });
+    const id = url.searchParams.get("id");
+    if (!id) return sendJson(res, 400, { error: "缺少 id" });
+    try {
+      return sendJson(res, 200, await probeRoom(session.client, {
+        id,
+        schoolId: url.searchParams.get("schoolId") || "0",
+      }));
     } catch (e) {
       return sendJson(res, 502, { error: String(e.message || e) });
     }
