@@ -47,8 +47,9 @@ class _RoomPageState extends State<RoomPage> {
   String? _error;
   int _main = 0; // 主画面在 _streams 中的下标
   int? _audioNo; // 当前选用的音频信号号（12/13）
-  // 电脑画面音频默认关闭：它是教室扬声器的声音，麦克风会二次拾取形成回声
-  bool _pcAudio = false;
+  /// 音频来源：'teacher' | 'student' | 'pc'，同一时刻只播一路。
+  /// 两路同时播会把同一段声音放两遍（且延迟不同），听起来就是回声。
+  String _audioSource = 'teacher';
   String? _recordId;
   int _recordSec = 0;
   Timer? _recTimer;
@@ -199,19 +200,20 @@ class _RoomPageState extends State<RoomPage> {
     }
   }
 
-  /// 音频策略（与"哪个画面在左边"完全无关）：
-  ///   电脑画面音频始终保留
-  ///   人声只留一路：学生画面正常→学生，否则教师画面正常→教师
-  ///   探测失败时按"学生优先、教师兜底"的固定规则，避免随主画面漂移
+  /// 只有一路声音：与"哪个画面在左边"无关，也不会两路叠加。
   bool _isMuted(int index) {
     final streams = _streams ?? const [];
     if (index >= streams.length) return true;
     final no = (streams[index]['streamNo'] as num?)?.toInt();
-    // 电脑画面音频默认关闭：它和教师麦克风会在同一教室形成回声
-    if (no == 20) return !_pcAudio;
-    // 兜底顺序：探测结果 → 教师(12) → 学生(13) → 任一路，保证总有声音
-    final human = _audioNo ?? 12;
-    return no != human;
+    final target = switch (_audioSource) {
+      'pc' => 20,
+      'student' => 13,
+      _ => 12,
+    };
+    // 选中的那一路不存在时，退回第一路有画面的，保证不静音
+    final exists = streams.any((x) => (x['streamNo'] as num?)?.toInt() == target);
+    if (!exists) return index != 0;
+    return no != target;
   }
 
   String _label(Map<String, dynamic> s) {
@@ -596,13 +598,23 @@ class _RoomPageState extends State<RoomPage> {
                 ),
               ),
               IconButton(
-                tooltip: _pcAudio ? '关闭电脑声音' : '打开电脑声音',
+                tooltip: switch (_audioSource) {
+                  'pc' => '声音：电脑画面',
+                  'student' => '声音：学生画面',
+                  _ => '声音：教师画面',
+                },
                 visualDensity: VisualDensity.compact,
-                onPressed: () => setState(() => _pcAudio = !_pcAudio),
+                onPressed: () => setState(() {
+                  _audioSource = switch (_audioSource) {
+                    'teacher' => 'student',
+                    'student' => 'pc',
+                    _ => 'teacher',
+                  };
+                }),
                 icon: Icon(
-                  _pcAudio ? Icons.volume_up : Icons.volume_off,
+                  _audioSource == 'pc' ? Icons.computer : Icons.record_voice_over,
                   size: 18,
-                  color: _pcAudio ? Theme.of(context).colorScheme.primary : Colors.grey,
+                  color: Theme.of(context).colorScheme.primary,
                 ),
               ),
               if (mainUrl != null)
