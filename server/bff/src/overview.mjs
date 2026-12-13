@@ -5,6 +5,20 @@
 
 import { roomStatus } from "./health.mjs";
 
+/** 受限并发执行 */
+async function pool(items, limit, fn) {
+  const out = new Array(items.length);
+  let idx = 0;
+  const worker = async () => {
+    while (idx < items.length) {
+      const i = idx++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length || 1) }, worker));
+  return out;
+}
+
 const cache = new Map(); // schoolId -> {at, rooms, live}
 const TTL = Number(process.env.HEALTH_TTL_MS || 30 * 60_000);
 
@@ -70,4 +84,37 @@ export async function schoolOverview(client) {
     schools: out,
     at: Date.now(),
   };
+}
+
+/**
+ * 批量学校统计：一次请求返回多所学校的教室数与推流正常数。
+ *
+ * 客户端逐个学校请求（148 次往返）太慢，这里服务端并发处理，
+ * 状态查询走 roomStatus 的 30 分钟缓存，二次访问几乎瞬时。
+ */
+export async function schoolsStats(client, schoolIds) {
+  const results = [];
+  const queue = [...schoolIds];
+
+  const worker = async () => {
+    while (queue.length) {
+      const id = queue.shift();
+      try {
+        const r = await client.json(
+          `edu-live/public/recordEquipment/page?schoolId=${id}&pageIndex=1&pageSize=100`,
+        );
+        const rooms = r?.data || [];
+        // 单校内部再限流，避免一次打开上百个连接被平台限速
+        const statuses = await pool(rooms, 8, (x) => roomStatus(client, x.id, id));
+        const streamOk = statuses.filter((s) => s.online).length;
+        results.push({ id, rooms: rooms.length, streamOk, live: rooms.filter((x) => x.ifOnLive === true).length });
+      } catch {
+        results.push({ id, rooms: -1, streamOk: 0, live: 0 });
+      }
+    }
+  };
+
+  // 学校级并发 8，状态查询内部已按 30 分钟缓存
+  await Promise.all(Array.from({ length: Math.min(8, schoolIds.length || 1) }, worker));
+  return { schools: results };
 }
