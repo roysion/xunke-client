@@ -12,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.54.0';
+const String kAppVersion = '0.55.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -781,7 +781,11 @@ class _SessionAwareClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final res = await _inner.send(request);
-    if (res.statusCode == 401) {
+    // 登录/验证码相关的 401 属于"凭据错误"，不是会话失效，
+    // 否则登录失败会把自己踢回登录页，形成循环。
+    final p = request.url.path;
+    final isAuthCall = p.contains('/auth/');
+    if (res.statusCode == 401 && !isAuthCall) {
       ApiClient.notifySessionExpired();
     }
     return res;
