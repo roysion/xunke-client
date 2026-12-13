@@ -257,9 +257,9 @@ class _QualityPageState extends State<QualityPage> {
     if (rooms.isEmpty) {
       return const Center(child: Text('没有未开播的教室', style: TextStyle(color: Colors.grey)));
     }
-    return ListView.separated(
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
       itemCount: rooms.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (_, i) {
         final r = rooms[i];
         final phase = r['phase']?.toString();
@@ -268,12 +268,22 @@ class _QualityPageState extends State<QualityPage> {
           'unknown' => (Icons.warning_amber_outlined, '设备显示已开播，但取不到流地址（可重试）'),
           _ => (Icons.pause_circle_outline, '已尝试启动直播，仍未取到画面'),
         };
-        return ListTile(
-          dense: true,
-          leading: Icon(icon, size: 18, color: phase == 'unknown' ? Colors.orange : Colors.grey),
-          title: Text(r['name']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(text, style: const TextStyle(fontSize: 11)),
-          onLongPress: () => _probe(r),
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: ListTile(
+            dense: true,
+            visualDensity: const VisualDensity(vertical: -4, horizontal: -2),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+            minVerticalPadding: 2,
+            leading: Icon(icon, size: 16,
+                color: phase == 'unknown' ? Colors.orange : Colors.grey),
+            title: Text(r['name']?.toString() ?? '',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13)),
+            subtitle: Text(text, style: const TextStyle(fontSize: 11)),
+            onLongPress: () => _probe(r),
+          ),
         );
       },
     );
@@ -290,36 +300,51 @@ class _QualityPageState extends State<QualityPage> {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
       itemCount: rooms.length,
       itemBuilder: (_, i) {
         final r = rooms[i];
         final signals = ((r['signals'] as List?) ?? const [])
             .map((e) => (e as Map).cast<String, dynamic>())
             .toList();
-        return Card(
+        // 紧凑两行：第一行教室名，第二行三路信号状态；不用 Card 减少留白
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 4),
           child: ListTile(
+            dense: true,
+            visualDensity: const VisualDensity(vertical: -4, horizontal: -2),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+            minVerticalPadding: 2,
             leading: _badge(ok),
-            title: Text(r['name']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis),
+            title: Text(
+              r['name']?.toString() ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
             subtitle: Padding(
-              padding: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.only(top: 2),
               child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
+                spacing: 10,
+                runSpacing: 2,
                 children: signals.map((s) {
                   final good = s['ok'] == true;
                   final label = s['label']?.toString() ?? '';
                   final yavg = s['yavg'];
-                  return Chip(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    labelStyle: const TextStyle(fontSize: 11),
-                    avatar: Icon(
-                      good ? Icons.check_circle : Icons.cancel,
-                      size: 14,
-                      color: good ? Colors.green : Colors.red,
-                    ),
-                    label: Text(yavg == null ? '$label 无信号' : '$label ${(yavg as num).toInt()}'),
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        good ? Icons.check_circle : Icons.cancel,
+                        size: 12,
+                        color: good ? Colors.green : Colors.red,
+                      ),
+                      const SizedBox(width: 2),
+                      Text(
+                        yavg == null ? '$label 无信号' : '$label ${(yavg as num).toInt()}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ],
                   );
                 }).toList(),
               ),
