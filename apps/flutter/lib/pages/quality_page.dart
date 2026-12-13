@@ -266,7 +266,7 @@ class _QualityPageState extends State<QualityPage> {
         final (icon, text) = switch (phase) {
           'offline' => (Icons.power_off, '设备离线，无法探测画面'),
           'unknown' => (Icons.warning_amber_outlined, '设备显示已开播，但取不到流地址（可重试）'),
-          _ => (Icons.pause_circle_outline, '未开播，设备在线但当前无流'),
+          _ => (Icons.pause_circle_outline, '已尝试启动直播，仍未取到画面'),
         };
         return ListTile(
           dense: true,
