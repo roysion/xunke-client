@@ -47,7 +47,8 @@ class _RoomPageState extends State<RoomPage> {
   String? _error;
   int _main = 0; // 主画面在 _streams 中的下标
   int? _audioNo; // 当前选用的音频信号号（12/13）
-  bool _pcAudio = true; // 电脑画面声音默认开启
+  // 电脑画面音频默认关闭：它是教室扬声器的声音，麦克风会二次拾取形成回声
+  bool _pcAudio = false;
   String? _recordId;
   int _recordSec = 0;
   Timer? _recTimer;
