@@ -71,9 +71,28 @@ export async function roomQualityOne(client, room, schoolId) {
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data;
 
   const st = await roomStatus(client, room.id, schoolId); // 复用 30 分钟状态缓存
+
+  // 离线设备不必再取流（省请求）
+  if (st.state === 0) {
+    const offline = {
+      id: room.id,
+      schoolId,
+      name: room.name,
+      okCount: 0,
+      total: 0,
+      signals: [],
+      state: 0,
+      phase: "offline",
+    };
+    cache.set(room.id, { at: Date.now(), data: offline });
+    return offline;
+  }
+
+  // 关键：两个取流接口都要试。只试 streamF 时，部分教室会拿不到地址，
+  // 被误判成"未开播"，实际平台上是有流的。
   let streams = [];
   try {
-    const s = await fetchStreams(client, room.id, schoolId, { maxVariants: 1 });
+    const s = await fetchStreams(client, room.id, schoolId, { maxVariants: 2 });
     streams = s.streams;
   } catch {
     streams = [];
@@ -93,7 +112,14 @@ export async function roomQualityOne(client, room, schoolId) {
     total: signals.length,
     signals,
     state: st.state,
-    phase: st.state === 0 ? "offline" : signals.length === 0 ? "idle" : "live",
+    // unknown = 设备显示已开播但取不到地址（配额/接口问题），不能谎称未开播
+    phase: st.state === 0
+      ? "offline"
+      : signals.length > 0
+        ? "live"
+        : st.state === 1
+          ? "unknown"
+          : "idle",
   };
   cache.set(room.id, { at: Date.now(), data });
   return data;
