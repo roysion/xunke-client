@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/marquee_text.dart';
+
 import '../api_client.dart';
 import '../app_state.dart';
 import '../room_health_cache.dart';
@@ -27,8 +29,8 @@ class _RoomsPageState extends State<RoomsPage> {
   bool _loading = false;
   String? _error;
   bool _region = false; // 区域级账号，需要选校
-  bool _onlyLive = false;
-  bool _onlyStreaming = false;
+  /// 单选的过滤条件：直播中 / 推流正常 / 推流不正常
+  String? _filter; // 'live' | 'streaming' | 'noStream' | null
   Map<String, bool> _health = const {}; // equipmentId -> streamOk
   String? _authError;
   bool _healthLoading = false;
@@ -195,7 +197,10 @@ class _RoomsPageState extends State<RoomsPage> {
     final inPicker = _schools != null || _current == null;
     return Scaffold(
       appBar: AppBar(
-        title: Text(inPicker ? '选择学校' : (_current?['schoolName']?.toString() ?? '教室')),
+        title: MarqueeText(
+          inPicker ? '选择学校' : (_current?['schoolName']?.toString() ?? '教室'),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         bottom: inPicker && (_schools?.isNotEmpty ?? false)
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(58),
@@ -357,9 +362,13 @@ class _RoomsPageState extends State<RoomsPage> {
     final liveCount = all.where((r) => r['ifOnLive'] == true).length;
     final streamCount = all.where((r) => _health[r['id']?.toString()] == true).length;
     var rooms = all;
-    if (_onlyLive) rooms = rooms.where((r) => r['ifOnLive'] == true).toList();
-    if (_onlyStreaming) {
-      rooms = rooms.where((r) => _health[r['id']?.toString()] == true).toList();
+    switch (_filter) {
+      case 'live':
+        rooms = rooms.where((r) => r['ifOnLive'] == true).toList();
+      case 'streaming':
+        rooms = rooms.where((r) => _health[r['id']?.toString()] == true).toList();
+      case 'noStream':
+        rooms = rooms.where((r) => _health[r['id']?.toString()] == false).toList();
     }
     if (rooms.isEmpty) {
       return Column(
@@ -415,7 +424,12 @@ class _RoomsPageState extends State<RoomsPage> {
           Expanded(
             child: Center(
               child: Text(
-                _onlyLive ? '当前没有正在直播的教室' : '该学校暂无录播设备',
+                switch (_filter) {
+                  'live' => '当前没有正在直播的教室',
+                  'streaming' => '当前没有推流正常的教室',
+                  'noStream' => '当前没有推流异常的教室',
+                  _ => '该学校暂无录播设备',
+                },
                 style: const TextStyle(color: Colors.grey),
               ),
             ),
@@ -541,16 +555,16 @@ class _RoomsPageState extends State<RoomsPage> {
             Wrap(
               spacing: 8,
               children: [
-                FilterChip(
-                  label: const Text('只看直播中', style: TextStyle(fontSize: 12)),
-                  selected: _onlyLive,
-                  onSelected: (v) => setState(() => _onlyLive = v),
-                ),
-                FilterChip(
-                  label: const Text('只看推流正常', style: TextStyle(fontSize: 12)),
-                  selected: _onlyStreaming,
-                  onSelected: (v) => setState(() => _onlyStreaming = v),
-                ),
+                for (final f in const [
+                  ('live', '只看直播中'),
+                  ('streaming', '只看推流正常'),
+                  ('noStream', '只看推流不正常'),
+                ])
+                  FilterChip(
+                    label: Text(f.$2, style: const TextStyle(fontSize: 12)),
+                    selected: _filter == f.$1,
+                    onSelected: (v) => setState(() => _filter = v ? f.$1 : null),
+                  ),
               ],
             ),
           ],
