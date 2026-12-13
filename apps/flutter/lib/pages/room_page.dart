@@ -54,7 +54,7 @@ class _RoomPageState extends State<RoomPage> {
   Map<String, dynamic>? _live;
   Timer? _liveTimer;
 
-  static const _labels = {12: '教师画面', 13: '学生区', 20: '电脑画面'};
+  static const _labels = {12: '教师画面', 13: '学生画面', 20: '电脑画面'};
 
   String get _equipmentId => (widget.room['id'] ?? '').toString();
 
