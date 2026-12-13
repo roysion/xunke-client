@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+
+import '../widgets/marquee_text.dart';
 
 import '../app_state.dart';
 import 'login_page.dart';
@@ -105,7 +109,9 @@ class _QualityPageState extends State<QualityPage> {
   Widget build(BuildContext context) {
     if (_loading) {
       return Scaffold(
-        appBar: AppBar(title: Text('信号分组 · ${widget.schoolName}')),
+        appBar: AppBar(
+            title: MarqueeText('信号分组 · ${widget.schoolName}',
+                style: Theme.of(context).textTheme.titleMedium)),
         body: const Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -151,7 +157,8 @@ class _QualityPageState extends State<QualityPage> {
       length: 5,
       child: Scaffold(
         appBar: AppBar(
-          title: Text('信号分组 · ${widget.schoolName}'),
+          title: MarqueeText('信号分组 · ${widget.schoolName}',
+              style: Theme.of(context).textTheme.titleMedium),
           actions: [
             IconButton(
               tooltip: '重新探测',
@@ -160,6 +167,8 @@ class _QualityPageState extends State<QualityPage> {
             ),
           ],
           bottom: TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [
               Tab(text: '3路正常 (${_group(3).length})'),
               Tab(text: '2路 (${_group(2).length})'),
@@ -200,6 +209,49 @@ class _QualityPageState extends State<QualityPage> {
     );
   }
 
+  /// 长按探测：显示平台原始返回，用于定位"网页有流我们没流"
+  Future<void> _probe(Map<String, dynamic> room) async {
+    final id = room['id']?.toString();
+    if (id == null) return;
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('正在诊断…'),
+        content: const SizedBox(height: 40, child: Center(child: CircularProgressIndicator())),
+      ),
+    );
+    try {
+      final d = await api.probeRoom(id, schoolId: widget.schoolId);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: Text(room['name']?.toString() ?? '诊断结果'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: SelectableText(
+                const JsonEncoder.withIndent('  ').convert(d),
+                style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('诊断失败：$e')));
+    }
+  }
+
   Widget _listNotLive() {
     final rooms = _notLive;
     if (rooms.isEmpty) {
@@ -221,6 +273,7 @@ class _QualityPageState extends State<QualityPage> {
           leading: Icon(icon, size: 18, color: phase == 'unknown' ? Colors.orange : Colors.grey),
           title: Text(r['name']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(text, style: const TextStyle(fontSize: 11)),
+          onLongPress: () => _probe(r),
         );
       },
     );
