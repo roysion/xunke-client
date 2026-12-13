@@ -96,9 +96,9 @@ class _QualityPageState extends State<QualityPage> {
       .where((r) => r['phase'] == 'live' && (r['okCount'] as num?)?.toInt() == ok)
       .toList();
 
-  /// 未开播 / 离线：无法探测画面
+  /// 未开播 / 离线 / 取不到地址：无法探测画面
   List<Map<String, dynamic>> get _notLive => (_rooms ?? const [])
-      .where((r) => r['phase'] == 'idle' || r['phase'] == 'offline')
+      .where((r) => r['phase'] == 'idle' || r['phase'] == 'offline' || r['phase'] == 'unknown')
       .toList();
 
   @override
@@ -165,7 +165,7 @@ class _QualityPageState extends State<QualityPage> {
               Tab(text: '2路 (${_group(2).length})'),
               Tab(text: '1路 (${_group(1).length})'),
               Tab(text: '全不正常 (${_group(0).length})'),
-              Tab(text: '未开播 (${_notLive.length})'),
+              Tab(text: '无画面 (${_notLive.length})'),
             ],
           ),
         ),
@@ -210,14 +210,17 @@ class _QualityPageState extends State<QualityPage> {
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (_, i) {
         final r = rooms[i];
-        final offline = r['phase'] == 'offline';
+        final phase = r['phase']?.toString();
+        final (icon, text) = switch (phase) {
+          'offline' => (Icons.power_off, '设备离线，无法探测画面'),
+          'unknown' => (Icons.warning_amber_outlined, '设备显示已开播，但取不到流地址（可重试）'),
+          _ => (Icons.pause_circle_outline, '未开播，设备在线但当前无流'),
+        };
         return ListTile(
           dense: true,
-          leading: Icon(offline ? Icons.power_off : Icons.pause_circle_outline,
-              size: 18, color: Colors.grey),
+          leading: Icon(icon, size: 18, color: phase == 'unknown' ? Colors.orange : Colors.grey),
           title: Text(r['name']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(offline ? '设备离线，无法探测画面' : '未开播，设备在线但当前无流',
-              style: const TextStyle(fontSize: 11)),
+          subtitle: Text(text, style: const TextStyle(fontSize: 11)),
         );
       },
     );
