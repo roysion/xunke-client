@@ -8,7 +8,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { roomStatus } from "./health.mjs";
-import { fetchStreams } from "./streams.mjs";
+import { openRoom } from "./rooms.mjs";
 
 const run = promisify(execFile);
 const CACHE_TTL_MS = Number(process.env.HEALTH_TTL_MS || 30 * 60_000); // 30 分钟
@@ -88,12 +88,13 @@ export async function roomQualityOne(client, room, schoolId) {
     return offline;
   }
 
-  // 关键：两个取流接口都要试。只试 streamF 时，部分教室会拿不到地址，
-  // 被误判成"未开播"，实际平台上是有流的。
+  // 关键：未开播的教室要先「启动直播」才拿得到地址——
+  // App 里打开教室就是这么做的，所以点进去能看到画面。
+  // 探测若只取流不启动，就会一直误判成"无流"。
   let streams = [];
   try {
-    const s = await fetchStreams(client, room.id, schoolId, { maxVariants: 2 });
-    streams = s.streams;
+    const opened = await openRoom(client, { equipmentId: room.id, schoolId });
+    streams = opened.streams || [];
   } catch {
     streams = [];
   }
@@ -113,13 +114,8 @@ export async function roomQualityOne(client, room, schoolId) {
     signals,
     state: st.state,
     // unknown = 设备显示已开播但取不到地址（配额/接口问题），不能谎称未开播
-    phase: st.state === 0
-      ? "offline"
-      : signals.length > 0
-        ? "live"
-        : st.state === 1
-          ? "unknown"
-          : "idle",
+    // 能取到流并探测到画面 → live；离线 → offline；其余 → idle（未开播且启动失败）
+    phase: st.state === 0 ? "offline" : signals.length > 0 ? "live" : "idle",
   };
   cache.set(room.id, { at: Date.now(), data });
   return data;
@@ -131,7 +127,7 @@ export async function roomQuality(client, schoolId) {
     `edu-live/public/recordEquipment/page?schoolId=${schoolId}&pageIndex=1&pageSize=100`,
   );
   const rooms = eqRes.data || [];
-  const results = await pool(rooms, 4, (r) => roomQualityOne(client, r, schoolId));
+  const results = await pool(rooms, 2, (r) => roomQualityOne(client, r, schoolId));
   return { schoolId, at: Date.now(), rooms: results };
 }
 
@@ -142,7 +138,7 @@ export async function roomQualityBatch(client, schoolId, ids) {
   );
   const byId = new Map((eqRes.data || []).map((r) => [r.id, r]));
   const targets = ids.map((id) => byId.get(id)).filter(Boolean);
-  const rooms = await pool(targets, 3, (r) => roomQualityOne(client, r, schoolId));
+  const rooms = await pool(targets, 2, (r) => roomQualityOne(client, r, schoolId));
   return { schoolId, at: Date.now(), rooms };
 }
 
