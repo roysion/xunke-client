@@ -15,6 +15,12 @@ const COOLDOWN_MS = 60_000;
 
 const QUOTA_RE = /推流地址已达上限|已达上限|no available|limit/i;
 
+/** 从尝试记录里找出真正成功的那次调用 */
+function _via(attempts) {
+  const hit = [...(attempts || [])].reverse().find((a) => a.ok && (a.n ?? 0) > 0);
+  return hit ? hit.step : null;
+}
+
 export async function openRoom(client, { equipmentId, schoolId = "0" }) {
   const attempts = [];
   const since = quotaCooldown.get(equipmentId);
@@ -67,7 +73,7 @@ export async function openRoom(client, { equipmentId, schoolId = "0" }) {
   // 设备启动直播后各路画面是陆续上线的，第一次可能只拿到 1 路，
   // 这里在「少于 3 路」时补查一次（查询不占推流配额）。
   for (let round = 0; round < 2; round++) {
-    const r = await fetchStreams(client, equipmentId, schoolId, { maxVariants: 1 });
+    const r = await fetchStreams(client, equipmentId, schoolId, { maxVariants: 2 });
     attempts.push({ step: "stream", ok: r.ok, n: r.streams.length, msg: r.attempts?.[0]?.msg });
     if (r.ok && r.streams.length) {
       quotaCooldown.delete(equipmentId);
@@ -76,12 +82,12 @@ export async function openRoom(client, { equipmentId, schoolId = "0" }) {
       }
       // 只有 1–2 路：等 2.5 秒再查一次，看其他画面是否上线
       await sleep(2500);
-      const again = await fetchStreams(client, equipmentId, schoolId, { maxVariants: 1 });
+      const again = await fetchStreams(client, equipmentId, schoolId, { maxVariants: 2 });
       attempts.push({ step: "stream(retry)", ok: again.ok, n: again.streams.length });
       if (again.ok && again.streams.length > r.streams.length) {
-        return { ok: true, started, status: 1, streams: again.streams, attempts };
+        return { ok: true, started, status: 1, streams: again.streams, attempts, via: _via(attempts) };
       }
-      return { ok: true, started, status: 1, streams: r.streams, attempts, partial: true };
+      return { ok: true, started, status: 1, streams: r.streams, attempts, partial: true, via: _via(r.attempts) };
     }
     const quota = QUOTA_RE.test(String(r.attempts?.[0]?.msg || ""));
     if (quota) {
