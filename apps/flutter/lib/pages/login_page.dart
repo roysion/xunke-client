@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../account_store.dart';
 import '../api_client.dart';
 import '../app_state.dart';
+import '../updater.dart';
 import 'home_page.dart';
 import 'settings_page.dart';
 
@@ -235,10 +236,19 @@ class _LoginPageState extends State<LoginPage> {
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 11, color: Colors.grey),
                   ),
-                  Text(
-                    'v$kAppVersion',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  // 版本号可点击：登录前也能检查并升级
+                  Center(
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => Updater.check(context, silent: false),
+                      icon: const Icon(Icons.system_update_alt, size: 14, color: Colors.grey),
+                      label: Text('v$kAppVersion',
+                          style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                    ),
                   ),
                 ],
               ),
