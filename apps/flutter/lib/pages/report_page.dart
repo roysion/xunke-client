@@ -2,6 +2,8 @@ import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 
+import '../widgets/marquee_text.dart';
+
 import '../app_state.dart';
 import '../report_store.dart';
 import 'report_chat_page.dart';
