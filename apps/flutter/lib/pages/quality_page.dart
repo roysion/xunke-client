@@ -21,6 +21,8 @@ class _QualityPageState extends State<QualityPage> {
   List<Map<String, dynamic>>? _rooms;
   bool _loading = true;
   String? _error;
+  int _probed = 0;
+  int _total = 0;
 
   @override
   void initState() {
@@ -32,14 +34,54 @@ class _QualityPageState extends State<QualityPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _rooms = null;
+      _probed = 0;
+      _total = 0;
     });
     try {
-      final list = await api.roomQuality(widget.schoolId, refresh: refresh);
+      // 1) 先拿教室清单（快），界面立刻可用
+      final rooms = await api.rooms(widget.schoolId);
       if (!mounted) return;
       setState(() {
-        _rooms = list;
+        _rooms = [
+          for (final r in rooms)
+            {
+              'id': r['id'],
+              'name': r['name'],
+              'okCount': null, // 未探测
+              'total': null,
+              'phase': 'pending',
+            }
+        ];
+        _total = rooms.length;
         _loading = false;
       });
+
+      // 2) 分批探测（每批 5 间，服务端逐间探测并缓存 30 分钟）
+      const batch = 5;
+      for (var i = 0; i < rooms.length; i += batch) {
+        if (!mounted) return;
+        final ids = rooms
+            .sublist(i, (i + batch).clamp(0, rooms.length))
+            .map((r) => r['id']?.toString() ?? '')
+            .where((e) => e.isNotEmpty)
+            .toList();
+        if (ids.isEmpty) continue;
+        try {
+          final results = await api.roomQuality(widget.schoolId, ids: ids, refresh: refresh);
+          if (!mounted) return;
+          setState(() {
+            final byId = {for (final r in results) r['id']?.toString() ?? '': r};
+            _rooms = (_rooms ?? const []).map((r) {
+              final got = byId[r['id']?.toString()];
+              return got ?? r;
+            }).toList();
+            _probed += ids.length;
+          });
+        } catch (_) {
+          if (mounted) setState(() => _probed += ids.length);
+        }
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -49,8 +91,15 @@ class _QualityPageState extends State<QualityPage> {
     }
   }
 
-  List<Map<String, dynamic>> _group(int ok) =>
-      (_rooms ?? const []).where((r) => (r['okCount'] as num?)?.toInt() == ok).toList();
+  /// 只统计"正在推流、能真正探测画面"的教室
+  List<Map<String, dynamic>> _group(int ok) => (_rooms ?? const [])
+      .where((r) => r['phase'] == 'live' && (r['okCount'] as num?)?.toInt() == ok)
+      .toList();
+
+  /// 未开播 / 离线：无法探测画面
+  List<Map<String, dynamic>> get _notLive => (_rooms ?? const [])
+      .where((r) => r['phase'] == 'idle' || r['phase'] == 'offline')
+      .toList();
 
   @override
   Widget build(BuildContext context) {
@@ -99,7 +148,7 @@ class _QualityPageState extends State<QualityPage> {
     }
 
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: Text('信号分组 · ${widget.schoolName}'),
@@ -116,13 +165,61 @@ class _QualityPageState extends State<QualityPage> {
               Tab(text: '2路 (${_group(2).length})'),
               Tab(text: '1路 (${_group(1).length})'),
               Tab(text: '全不正常 (${_group(0).length})'),
+              Tab(text: '未开播 (${_notLive.length})'),
             ],
           ),
         ),
-        body: TabBarView(
-          children: [3, 2, 1, 0].map((ok) => _list(ok)).toList(),
+        body: Column(
+          children: [
+            if (_probed < _total)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                child: Column(
+                  children: [
+                    LinearProgressIndicator(
+                      value: _total == 0 ? null : _probed / _total,
+                      minHeight: 2,
+                    ),
+                    const SizedBox(height: 4),
+                    Text('正在逐间探测信号… $_probed/$_total',
+                        style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  ...([3, 2, 1, 0].map((ok) => _list(ok))),
+                  _listNotLive(),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+
+  Widget _listNotLive() {
+    final rooms = _notLive;
+    if (rooms.isEmpty) {
+      return const Center(child: Text('没有未开播的教室', style: TextStyle(color: Colors.grey)));
+    }
+    return ListView.separated(
+      itemCount: rooms.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (_, i) {
+        final r = rooms[i];
+        final offline = r['phase'] == 'offline';
+        return ListTile(
+          dense: true,
+          leading: Icon(offline ? Icons.power_off : Icons.pause_circle_outline,
+              size: 18, color: Colors.grey),
+          title: Text(r['name']?.toString() ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(offline ? '设备离线，无法探测画面' : '未开播，设备在线但当前无流',
+              style: const TextStyle(fontSize: 11)),
+        );
+      },
     );
   }
 
