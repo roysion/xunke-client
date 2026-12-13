@@ -112,7 +112,12 @@ class _HomePageState extends State<HomePage> {
             _todayLive(),
             const SizedBox(height: 24),
             Center(
-              child: Text('v$kAppVersion', style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              child: TextButton.icon(
+                onPressed: () => Updater.check(context, silent: false),
+                icon: const Icon(Icons.system_update_alt, size: 14, color: Colors.grey),
+                label: Text('v$kAppVersion',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ),
             ),
           ],
         ),
