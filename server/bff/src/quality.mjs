@@ -7,10 +7,12 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { roomStatus } from "./health.mjs";
+import { fetchStreams } from "./streams.mjs";
 
 const run = promisify(execFile);
-const CACHE_TTL_MS = 90_000;
-const cache = new Map(); // schoolId -> {at, data}
+const CACHE_TTL_MS = Number(process.env.HEALTH_TTL_MS || 30 * 60_000); // 30 分钟
+const cache = new Map(); // roomId -> {at, data}
 
 const LABELS = { 12: "教师画面", 13: "学生区", 20: "电脑画面" };
 
@@ -46,50 +48,76 @@ async function pool(items, limit, worker) {
 }
 
 export function clearQualityCache(schoolId) {
-  if (schoolId) cache.delete(schoolId);
-  else cache.clear();
+  if (!schoolId) {
+    cache.clear();
+    return;
+  }
+  for (const [key, v] of [...cache.entries()]) {
+    if (v?.data?.schoolId === schoolId) cache.delete(key);
+  }
 }
 
 /**
  * @param {import("./platform.mjs").PlatformClient} client
  * @param {string} schoolId
  */
-export async function roomQuality(client, schoolId) {
-  const hit = cache.get(schoolId);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { ...hit.data, cached: true };
+/**
+ * 单间教室的信号探测（30 分钟缓存）。
+ * 返回 {id,name,okCount,total,signals,state,phase}
+ *   phase: offline(设备离线) / idle(在线但未推流) / live(可探测)
+ */
+export async function roomQualityOne(client, room, schoolId) {
+  const hit = cache.get(room.id);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data;
 
-  const eqRes = await client.json(
-    `edu-live/public/recordEquipment/page?schoolId=${schoolId}&pageNum=1&pageSize=200`,
-  );
-  // 不再只扫"标记在播"的教室：标记滞后时会漏掉正在推流的教室。
-  // 先对每个教室取一次流（轻量），有流的才逐路探测画面。
-  const rooms = eqRes.data || [];
+  const st = await roomStatus(client, room.id, schoolId); // 复用 30 分钟状态缓存
+  let streams = [];
+  try {
+    const s = await fetchStreams(client, room.id, schoolId, { maxVariants: 1 });
+    streams = s.streams;
+  } catch {
+    streams = [];
+  }
 
-  const results = await pool(rooms, 6, async (room) => {
-    let streams = [];
-    try {
-      const s = await fetchStreams(client, room.id, schoolId);
-      streams = s.streams;
-    } catch {
-      streams = [];
-    }
-    const signals = await pool(streams, 4, async (st) => {
-      const r = await probeStream(st.hls || st.flv);
-      return { no: st.streamNo, label: LABELS[st.streamNo] || `信号${st.streamNo}`, ...r };
-    });
-    const okCount = signals.filter((x) => x.ok).length;
-    return {
-      id: room.id,
-      name: room.name,
-      okCount,
-      total: signals.length,
-      signals,
-    };
+  const signals = await pool(streams, 3, async (sig) => {
+    const r = await probeStream(sig.hls || sig.flv);
+    return { no: sig.streamNo, label: LABELS[sig.streamNo] || `信号${sig.streamNo}`, ...r };
   });
+  const okCount = signals.filter((x) => x.ok).length;
 
-  const out = { schoolId, at: Date.now(), rooms: results };
-  cache.set(schoolId, { at: Date.now(), data: out });
-  return out;
+  const data = {
+    id: room.id,
+    schoolId,
+    name: room.name,
+    okCount,
+    total: signals.length,
+    signals,
+    state: st.state,
+    phase: st.state === 0 ? "offline" : signals.length === 0 ? "idle" : "live",
+  };
+  cache.set(room.id, { at: Date.now(), data });
+  return data;
+}
+
+/** 全量探测（保留给内部调用） */
+export async function roomQuality(client, schoolId) {
+  const eqRes = await client.json(
+    `edu-live/public/recordEquipment/page?schoolId=${schoolId}&pageIndex=1&pageSize=100`,
+  );
+  const rooms = eqRes.data || [];
+  const results = await pool(rooms, 4, (r) => roomQualityOne(client, r, schoolId));
+  return { schoolId, at: Date.now(), rooms: results };
+}
+
+/** 按 id 批量探测（客户端分批调用，边探边显示） */
+export async function roomQualityBatch(client, schoolId, ids) {
+  const eqRes = await client.json(
+    `edu-live/public/recordEquipment/page?schoolId=${schoolId}&pageIndex=1&pageSize=100`,
+  );
+  const byId = new Map((eqRes.data || []).map((r) => [r.id, r]));
+  const targets = ids.map((id) => byId.get(id)).filter(Boolean);
+  const rooms = await pool(targets, 3, (r) => roomQualityOne(client, r, schoolId));
+  return { schoolId, at: Date.now(), rooms };
 }
 
 /**
