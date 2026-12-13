@@ -561,7 +561,7 @@ class _RoomPageState extends State<RoomPage> {
                 const Padding(
                   padding: EdgeInsets.only(top: 6),
                   child: Text(
-                    '当前只检测到 1 路画面（其他信号可能未开启或正在启动），点「取流」可重试',
+                    '当前只检测到 1 路画面，点「取流」可重试；若网页端是三路而这里仍是一路，请把此提示截图反馈',
                     style: TextStyle(fontSize: 11, color: Colors.grey),
                   ),
                 ),
