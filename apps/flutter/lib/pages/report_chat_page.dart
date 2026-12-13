@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/marquee_text.dart';
+
 import 'package:file_picker/file_picker.dart';
 
 import '../app_state.dart';
