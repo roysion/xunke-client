@@ -99,31 +99,32 @@ class _RoomsPageState extends State<RoomsPage> {
     });
   }
 
-  /// 按列表顺序逐个拉取（并发 3），每拿到一所就刷新一行
+  /// 分批拉取学校统计（每批 10 所，服务端并发处理），每批到达后按教室数排序
   Future<void> _loadSchoolStats(List<Map<String, dynamic>> schools) async {
-    final queue = [...schools];
-    Future<void> worker() async {
-      while (queue.isNotEmpty) {
+    const batchSize = 10;
+    final ids = schools.map((s) => s['id']?.toString() ?? '').where((e) => e.isNotEmpty).toList();
+
+    for (var i = 0; i < ids.length; i += batchSize) {
+      if (!mounted) return;
+      final batch = ids.sublist(i, (i + batchSize).clamp(0, ids.length));
+      try {
+        final stats = await AppState.api.schoolsStats(batch);
         if (!mounted) return;
-        final s = queue.removeAt(0);
-        final sid = s['id']?.toString();
-        if (sid == null) continue;
-        try {
-          final h = await AppState.api.roomHealth(sid);
-          final rooms = ((h['rooms'] as List?) ?? const []);
-          final ok = rooms.where((r) => (r as Map)['streamOk'] == true).length;
-          if (!mounted) return;
-          setState(() {
-            _schoolStats[sid] = {'rooms': rooms.length, 'streamOk': ok};
+        setState(() {
+          for (final st in stats) {
+            _schoolStats[st['id']?.toString() ?? ''] = {
+              'rooms': (st['rooms'] as num?)?.toInt() ?? 0,
+              'streamOk': (st['streamOk'] as num?)?.toInt() ?? 0,
+            };
             _loadedStats += 1;
-          });
-        } catch (_) {
-          if (mounted) setState(() => _loadedStats += 1);
-        }
+          }
+          _resortSchools();
+        });
+      } catch (_) {
+        if (mounted) setState(() => _loadedStats += batch.length);
       }
     }
 
-    await Future.wait(List.generate(3, (_) => worker()));
     if (!mounted) return;
     setState(() {
       _resortSchools();
@@ -135,7 +136,6 @@ class _RoomsPageState extends State<RoomsPage> {
           .length;
     });
   }
-
 
   Future<void> _load() async {
     final sid = _current?['schoolId']?.toString();
