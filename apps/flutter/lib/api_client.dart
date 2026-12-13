@@ -12,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.51.0';
+const String kAppVersion = '0.52.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -63,13 +63,13 @@ class ApiClient {
   String? _session;
 
   static http.Client _buildHttpClient(bool allowInsecure) {
-    if (!allowInsecure) return http.Client();
+    if (!allowInsecure) return _SessionAwareClient(http.Client());
     final inner = HttpClient()
       ..badCertificateCallback = ((cert, host, port) {
         return true;
       })
       ..connectionTimeout = const Duration(seconds: 15);
-    return IOClient(inner);
+    return _SessionAwareClient(IOClient(inner));
   }
 
   Map<String, String> get _common => {
@@ -180,6 +180,24 @@ class ApiClient {
         )
         .timeout(const Duration(seconds: 60));
     return _decode(res);
+  }
+
+  /// 直接请求的统一入口：识别会话失效并抛出，交给全局跳转处理。
+  Future<http.Response> _send(Future<http.Response> Function() run) async {
+    final res = await run();
+    if (res.statusCode == 401) {
+      notifySessionExpired();
+      throw SessionExpiredException('会话已失效，请重新登录');
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      // BFF 可能用 200 + {error:"会话无效"} 表达
+      final text = utf8.decode(res.bodyBytes);
+      if (text.contains('会话无效') || text.contains('会话已过期')) {
+        notifySessionExpired();
+        throw SessionExpiredException('会话已失效，请重新登录');
+      }
+    }
+    return res;
   }
 
   dynamic _decode(http.Response res) {
@@ -749,4 +767,26 @@ class ApiException implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// 所有 HTTP 请求的统一出口：一旦发现 401 就触发"回登录页"。
+///
+/// 放在客户端层而不是逐个接口判断，是因为直接调用 _http 的方法有 30 多处，
+/// 逐个判断必然漏。
+class _SessionAwareClient extends http.BaseClient {
+  _SessionAwareClient(this._inner);
+
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final res = await _inner.send(request);
+    if (res.statusCode == 401) {
+      ApiClient.notifySessionExpired();
+    }
+    return res;
+  }
+
+  @override
+  void close() => _inner.close();
 }
