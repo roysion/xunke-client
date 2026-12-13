@@ -371,8 +371,10 @@ class _RoomsPageState extends State<RoomsPage> {
         rooms = rooms.where((r) => _health[r['id']?.toString()] == false).toList();
     }
     if (rooms.isEmpty) {
+      final filtered = all.isNotEmpty; // 有教室但被筛掉了
       return Column(
         children: [
+          if (!filtered)
           Container(
             width: double.infinity,
             margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -423,7 +425,10 @@ class _RoomsPageState extends State<RoomsPage> {
           _liveBar(all.length, liveCount, streamCount),
           Expanded(
             child: Center(
-              child: Text(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
                 switch (_filter) {
                   'live' => '当前没有正在直播的教室',
                   'streaming' => '当前没有推流正常的教室',
@@ -431,6 +436,14 @@ class _RoomsPageState extends State<RoomsPage> {
                   _ => '该学校暂无录播设备',
                 },
                 style: const TextStyle(color: Colors.grey),
+              ),
+                  if (filtered)
+                    TextButton.icon(
+                      onPressed: () => setState(() => _filter = null),
+                      icon: const Icon(Icons.filter_alt_off, size: 16),
+                      label: const Text('清除筛选', style: TextStyle(fontSize: 12)),
+                    ),
+                ],
               ),
             ),
           ),
