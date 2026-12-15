@@ -648,6 +648,39 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
     }
   }
 
+  /// 单路画面（合成录制）：按视频真实比例铺满屏幕宽度，不留左右空白
+  Widget _singlePlayer() {
+    final ratio = _ready.isNotEmpty && _ctrls[_main].value.isInitialized
+        ? _ctrls[_main].value.aspectRatio
+        : 16 / 9;
+    return GestureDetector(
+      onTap: _toggle,
+      child: Container(
+        color: Colors.black,
+        child: AspectRatio(
+          aspectRatio: ratio <= 0 ? 16 / 9 : ratio,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              FittedBox(
+                fit: BoxFit.contain,
+                child: SizedBox(
+                  width: _ctrls[_main].value.size.width,
+                  height: _ctrls[_main].value.size.height,
+                  child: VideoPlayer(_ctrls[_main]),
+                ),
+              ),
+              if (!_playing)
+                const Center(
+                  child: Icon(Icons.play_circle, color: Colors.white70, size: 48),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _video(int i) {
     if (_trackError.containsKey(i)) {
       return ColoredBox(
@@ -747,6 +780,9 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
                 )
               : Column(
                   children: [
+                    if (_tracks.length <= 1)
+                      _singlePlayer()
+                    else
                     AspectRatio(
                       aspectRatio: 16 / 9,
                       child: Row(
