@@ -12,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 /// 访问口令内置在客户端：挡住公网扫描与陌生调用。
 /// 注意这只是"提高门槛"，不是真正的安全边界（二进制可被逆向提取）。
 /// 客户端版本（显示在登录页，便于确认装的是哪个包）。
-const String kAppVersion = '0.59.0';
+const String kAppVersion = '0.60.0';
 
 /// 访问口令由构建时注入（仓库已公开，绝不能写进源码）。
 /// 本地调试：flutter run --dart-define=BFF_ACCESS_TOKEN=xxx
@@ -493,6 +493,15 @@ class ApiClient {
       throw ApiException('截图失败：${res.statusCode}');
     }
     return res.bodyBytes;
+  }
+
+  /// 下载录制文件到本地（带进度），用于"先下载再播放"避免网络流式卡顿。
+  Future<String> downloadRecording(
+    String fileName, {
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final url = '$baseUrl/record/file?name=${Uri.encodeComponent(fileName)}';
+    return downloadUpdate(url, fileName, onProgress: onProgress);
   }
 
   /// 下载升级包（走自建 BFF 中转，文件名与类型由服务端保证）。
