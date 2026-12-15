@@ -332,7 +332,7 @@ export function startRecord({ url, urls, name, maxSeconds = 6 * 3600, owner = nu
 
   // 多路：合成一个画面（左大右二），而不是分别录三个文件
   if (list.length > 1) {
-    const args = ["-hide_banner", "-loglevel", "warning"];
+    const args = ["-hide_banner", "-loglevel", "warning", "-fflags", "+genpts"];
     for (const t of list) args.push("-i", t.url);
     // 注意：-t 必须放输出侧。放输入侧只限制第一路，其余输入会跑完整段，导致一直编码不结束。
     const vf = compositeFilter(list.length);
@@ -350,6 +350,7 @@ export function startRecord({ url, urls, name, maxSeconds = 6 * 3600, owner = nu
     args.push("-filter_complex", filters, "-map", `[${vf.out}]`);
     if (af) args.push("-map", `[${af.out}]`, "-c:a", "aac", "-b:a", "96k");
     args.push("-t", String(maxSeconds),
+      "-avoid_negative_ts", "make_zero",
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
       "-s", `${CANVAS_W}x${CANVAS_H}`, "-movflags", "+faststart", "-y", file);
 
