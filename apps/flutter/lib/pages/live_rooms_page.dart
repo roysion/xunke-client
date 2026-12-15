@@ -461,6 +461,8 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
   final Map<int, String> _trackError = {};
   int _main = 0;
   bool _loading = true;
+  bool _downloading = false;
+  double _dlPercent = 0;
   String? _error;
   Timer? _tick;
 
@@ -489,22 +491,28 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
       Future<void> initOne(int idx) async {
         final name = _tracks[idx]['file'] as String;
         try {
-          final ui = await LocalProxy.recordUri(name);
-          VideoPlayerController c;
-        try {
-          c = VideoPlayerController.networkUrl(ui);
-          await c.initialize().timeout(const Duration(seconds: 12));
-        } catch (_) {
-          // 代理不通时兜底：整包下载后播放（慢一些但一定能放）
+          // 先下载到本地再播放：网络流式（本地代理/隧道）容易卡顿，
+          // 下载完播放本地文件最稳，也能精确 seek。
           final dir = await getTemporaryDirectory();
           final f = File('${dir.path}/$name');
           if (!await f.exists() || await f.length() == 0) {
-            final bytes = await api.downloadRecord(name);
-            await f.writeAsBytes(bytes);
+            final saved = await api.downloadRecording(
+              name,
+              onProgress: (received, total) {
+                if (!mounted) return;
+                setState(() {
+                  _downloading = true;
+                  _dlPercent = total > 0 ? received / total : 0;
+                });
+              },
+            );
+            if (saved != f.path && await File(saved).exists()) {
+              await File(saved).copy(f.path);
+            }
           }
-          c = VideoPlayerController.file(f);
+          if (mounted) setState(() => _downloading = false);
+          final c = VideoPlayerController.file(f);
           await c.initialize();
-        }
         await c.setLooping(false);
         await c.setVolume(idx == 0 ? 1 : 0);
         if (!mounted) return;
@@ -670,9 +678,28 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
                   child: VideoPlayer(_ctrls[_main]),
                 ),
               ),
-              if (!_playing)
+              if (!_playing && !_downloading)
                 const Center(
                   child: Icon(Icons.play_circle, color: Colors.white70, size: 48),
+                ),
+              if (_downloading)
+                Center(
+                  child: SizedBox(
+                    width: 180,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        LinearProgressIndicator(
+                          value: _dlPercent <= 0 || _dlPercent >= 1 ? null : _dlPercent,
+                          color: Colors.white,
+                          backgroundColor: Colors.white24,
+                        ),
+                        const SizedBox(height: 8),
+                        Text('正在下载 ${(_dlPercent * 100).toStringAsFixed(0)}%',
+                            style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                      ],
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -781,7 +808,10 @@ class _RecordPlayerPageState extends State<RecordPlayerPage> {
               : Column(
                   children: [
                     if (_tracks.length <= 1)
-                      _singlePlayer()
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: _singlePlayer(),
+                      )
                     else
                     AspectRatio(
                       aspectRatio: 16 / 9,
