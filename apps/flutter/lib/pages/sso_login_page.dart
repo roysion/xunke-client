@@ -4,10 +4,10 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../app_state.dart';
 import 'home_page.dart';
 
-/// 省级 SSO 登录（www.ynwsjy.cn，手机号 + 短信验证码）。
+/// 州教育云 SSO 登录（www.ynwsjy.cn，手机号 + 短信验证码）。
 ///
 /// 平台已把默认登录方式切换为第三方 SSO：/edu-sso/ava/login →
-/// 省教育云 OAuth → 回调 /edu-sso/ava/sso → 平台发放 token（写入 Cookie）。
+/// 州教育云 OAuth → 回调 /edu-sso/ava/sso → 平台发放 token（写入 Cookie）。
 ///
 /// 这里用内嵌 WebView 完成跳转，登录成功后从 Cookie 里取出平台 token，
 /// 再交给 BFF 换成本 App 的会话（BFF 只保存 token，不接触用户密码）。
@@ -105,7 +105,7 @@ class _SsoLoginPageState extends State<SsoLoginPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('省教育云登录'),
+        title: const Text('州教育云登录'),
         actions: [
           IconButton(
             tooltip: '我已完成登录',
