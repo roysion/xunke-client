@@ -55,19 +55,26 @@ export async function fetchStreams(client, equipmentId, schoolId = "0", { maxVar
   return best;
 }
 
-/** 设备状态（queryStatusF） */
+/** 设备状态：多个接口/参数变体依次尝试，返回 {success,data,message} */
 export async function fetchStatus(client, equipmentId, schoolId = "0") {
   let lastMessage = "";
   let lastCode = null;
-  const variants = [{ schoolId: "0" }, { schoolId: "0", targetSchoolId: schoolId }, { schoolId }];
-  for (const v of variants) {
-    const qs = new URLSearchParams({ id: equipmentId, ...v }).toString();
+  const variants = [
+    ["edu-live/protect/recordEquipment/queryStatusF", { schoolId: "0" }],
+    ["edu-live/protect/recordEquipment/queryStatusF", { schoolId: "0", targetSchoolId: schoolId }],
+    ["edu-live/protect/recordEquipment/queryStatusF", { schoolId }],
+    ["edu-live/protect/recordEquipment/queryStatus", { schoolId: "0" }],
+    ["edu-live/protect/applet/recordEquipment/v1/state", { schoolId: "0" }],
+  ];
+  for (const [path, params] of variants) {
+    const qs = new URLSearchParams({ id: equipmentId, ...params }).toString();
     try {
-      const r = await client.json(`edu-live/protect/recordEquipment/queryStatusF?${qs}`);
-      if (r.success) return r;
+      const r = await client.json(`${path}?${qs}`);
+      if (r.success) return { ...r, via: path.split("/").pop() };
       lastMessage = r.message || lastMessage;
       lastCode = r.code ?? lastCode;
-      if (/凭证失效|权限不足|重新登录/.test(r.message || "")) break;
+      // 凭证失效才停；权限不足换接口/参数可能就能查到
+      if (/凭证失效|重新登录/.test(r.message || "")) break;
     } catch (e) {
       lastMessage = lastMessage || String(e.message || e);
     }
