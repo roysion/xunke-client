@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../account_store.dart';
@@ -7,6 +8,7 @@ import '../api_client.dart';
 import '../app_state.dart';
 import '../updater.dart';
 import 'home_page.dart';
+import 'sso_login_page.dart';
 import 'settings_page.dart';
 
 /// 验证码结果（code + captchaKey）。
@@ -229,6 +231,28 @@ class _LoginPageState extends State<LoginPage> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Text('登录'),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        if (defaultTargetPlatform == TargetPlatform.android ||
+                            defaultTargetPlatform == TargetPlatform.iOS) {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const SsoLoginPage()),
+                          );
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('省平台登录需要在手机端完成；桌面端可先用账号密码登录'),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.verified_user_outlined, size: 18),
+                      label: const Text('省教育云登录（手机号验证码）'),
+                    ),
                   ),
                   const SizedBox(height: 16),
                   Text(
