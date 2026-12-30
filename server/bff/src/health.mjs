@@ -16,9 +16,14 @@ export async function roomStatus(client, id, schoolId = "0") {
   try {
     const st = await fetchStatus(client, id, schoolId);
     if (st.success) state = st.data;
+    // 平台说凭证失效：不是"设备离线"，而是会话需要重新登录
+    if (!st.success && /凭证失效|重新登录/.test(st.message || "")) {
+      client.tokenInvalid = true;
+    }
   } catch {}
   const rec = { at: Date.now(), state, online: state !== null && state !== 0 };
-  roomCache.set(id, rec);
+  // 查询失败（state=null）不缓存，否则 30 分钟内都会显示"不在线"
+  if (state !== null) roomCache.set(id, rec);
   return rec;
 }
 
@@ -63,6 +68,12 @@ export async function schoolRoomHealth(client, schoolId) {
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));
+
+  // 所有状态都查不到 = 令牌问题，不能当作"全部离线"
+  if (out.length && out.every((r) => r.state === null)) {
+    client.tokenInvalid = true;
+    throw new Error("设备状态查询全部失败（登录可能已失效）");
+  }
 
   const data = { schoolId, rooms: out, authError, at: Date.now() };
   cache.set(schoolId, { at: Date.now(), data });
