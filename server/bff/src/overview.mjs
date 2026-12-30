@@ -106,9 +106,13 @@ export async function schoolsStats(client, schoolIds) {
         const rooms = r?.data || [];
         // 单校内部再限流，避免一次打开上百个连接被平台限速
         const statuses = await pool(rooms, 8, (x) => roomStatus(client, x.id, id));
+        // 状态查询全部失败（令牌失效）→ 不能当作 0 间，抛出由路由返回 401
+        if (client.tokenInvalid) throw new Error("设备状态查询失败（登录可能已失效）");
         const streamOk = statuses.filter((s) => s.online).length;
         results.push({ id, rooms: rooms.length, streamOk, live: rooms.filter((x) => x.ifOnLive === true).length });
-      } catch {
+      } catch (e) {
+        // 凭证失效不能记成"0 间"，要抛上去让客户端回登录页
+        if (client.tokenInvalid) throw e;
         results.push({ id, rooms: -1, streamOk: 0, live: 0 });
       }
     }
