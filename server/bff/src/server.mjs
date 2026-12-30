@@ -46,7 +46,7 @@ const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.64.0";
+const SERVER_VERSION = "0.65.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -172,6 +172,16 @@ async function handle(req, res) {
     return sendJson(res, 401, { error: "访问口令无效" });
   }
 
+  // 平台令牌已无法续期（refresh 失败）→ 直接让会话失效，客户端会自动回登录页
+  {
+    const sid = sidFrom(req);
+    const s = sid ? sessions.get(sid) : null;
+    if (s && s.client.tokenInvalid) {
+      sessions.delete(sid);
+      return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+    }
+  }
+
   // 取验证码（透传图片 + 返回 captchaKey，客户端决定何时刷新）
   if (p === "/auth/captcha" && req.method === "GET") {
     const captchaKey = url.searchParams.get("key") || String(Date.now());
@@ -181,6 +191,10 @@ async function handle(req, res) {
       res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": img.length, "X-Captcha-Key": captchaKey });
       return res.end(img);
     } catch (e) {
+      if (typeof session !== "undefined" && session?.client?.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -274,6 +288,10 @@ async function handle(req, res) {
       log(`转写完成 ${out.segments.length} 句（${out.okChunks}/${out.chunks} 块成功）`);
       return sendJson(res, 200, { provider: "xfyun-file", ...out });
     } catch (e) {
+      if (typeof session !== "undefined" && session?.client?.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -504,6 +522,10 @@ async function handle(req, res) {
       log(`AI 对话 ${r.usedSegments} 段 ${r.tokens} tokens`);
       return sendJson(res, 200, r);
     } catch (e) {
+      if (typeof session !== "undefined" && session?.client?.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -563,6 +585,10 @@ async function handle(req, res) {
       log(`开教室 ${equipmentId.slice(-6)} → ok=${r.ok} started=${r.started} status=${r.status}`);
       return sendJson(res, 200, r);
     } catch (e) {
+      if (typeof session !== "undefined" && session?.client?.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -577,6 +603,10 @@ async function handle(req, res) {
       const data = await homeSummary(session.client);
       return sendJson(res, 200, data);
     } catch (e) {
+      if (typeof session !== "undefined" && session?.client?.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -594,6 +624,10 @@ async function handle(req, res) {
         schoolId: url.searchParams.get("schoolId") || "0",
       }));
     } catch (e) {
+      if (typeof session !== "undefined" && session?.client?.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -609,6 +643,10 @@ async function handle(req, res) {
       const signals = await roomSignals(session.client, id, url.searchParams.get("schoolId") || "0");
       return sendJson(res, 200, { signals });
     } catch (e) {
+      if (typeof session !== "undefined" && session?.client?.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -696,6 +734,10 @@ async function handle(req, res) {
     try {
       return sendJson(res, 200, await schoolsStats(session.client, ids));
     } catch (e) {
+      if (session.client.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -706,8 +748,17 @@ async function handle(req, res) {
     const session = sid ? sessions.get(sid) : null;
     if (!session) return sendJson(res, 401, { error: "会话无效或已过期" });
     try {
-      return sendJson(res, 200, await schoolOverview(session.client));
+      const data = await schoolOverview(session.client);
+      if (session.client.tokenInvalid || data?.authError) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
+      return sendJson(res, 200, data);
     } catch (e) {
+      if (typeof session !== "undefined" && session?.client?.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -723,6 +774,10 @@ async function handle(req, res) {
       if (url.searchParams.get("refresh") === "1") clearHealthCache(schoolId);
       return sendJson(res, 200, await schoolRoomHealth(session.client, schoolId));
     } catch (e) {
+      if (session.client.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -742,6 +797,10 @@ async function handle(req, res) {
         : await roomQuality(session.client, schoolId);
       return sendJson(res, 200, data);
     } catch (e) {
+      if (typeof session !== "undefined" && session?.client?.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
@@ -767,6 +826,10 @@ async function handle(req, res) {
       });
       return res.end(ab);
     } catch (e) {
+      if (session.client.tokenInvalid) {
+        sessions.delete(sidFrom(req));
+        return sendJson(res, 401, { error: "登录状态已失效，请重新登录" });
+      }
       return sendJson(res, 502, { error: String(e.message || e) });
     }
   }
