@@ -14,6 +14,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // webview_flutter_android 的 release lint 在当前 AGP/lint 版本下会崩溃
+    // （"Unexpected failure during lint analysis"），release 构建不需要 lint。
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "cn.edu.xunke.xunke_client"
