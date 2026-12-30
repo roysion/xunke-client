@@ -71,6 +71,39 @@ export class PlatformClient {
    * 完整登录（三步）。
    * 实测：同一个 captchaKey 可重复使用，验证码输错可原地重试，不必刷新图片。
    */
+  /**
+   * 接管外部登录（省级 SSO）拿到的 token。
+   * SSO 登录不走账号密码，token 由平台 SSO 回调下发，这里只需解析有效期与 refreshToken。
+   */
+  async adoptToken(token) {
+    this.token = token;
+    this.expiresAt = this._jwtExp(token) ?? Date.now() + 25 * 60_000;
+
+    const userRes = await this.json("edu-user/my/user/item");
+    // 令牌无效时平台会返回 success=false，必须拒绝，否则会建出一个"空用户"会话
+    if (!userRes?.success) {
+      throw new Error(userRes?.message || "SSO 令牌校验失败");
+    }
+    const u = userRes.data || {};
+    // 身份列表：区域/学校账号的 relations 决定了后续权限范围
+    let relations = [];
+    try {
+      const rel = await this.json("edu-user/my/userRelation/item");
+      const rows = Array.isArray(rel?.data) ? rel.data : rel?.data?.records || [];
+      relations = rows.map((x) => ({
+        schoolId: x.schoolId ?? "0",
+        schoolName: x.schoolName ?? u.schoolName ?? "",
+        type: x.type ?? 1,
+        roleNames: x.roleNames,
+      }));
+    } catch {}
+    if (!relations.length) {
+      relations = [{ schoolId: u.schoolId ?? "0", schoolName: u.schoolName ?? "", type: 1 }];
+    }
+    this.user = { id: u.id, name: u.name || u.realName || "用户", relations };
+    return this.user;
+  }
+
   async login({ loginNo, password, captcha, captchaKey, identity = 1 }) {
     const form = (obj) => new URLSearchParams(obj);
 
