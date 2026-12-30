@@ -46,7 +46,7 @@ const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.61.0";
+const SERVER_VERSION = "0.62.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -204,6 +204,36 @@ async function handle(req, res) {
       sessions.set(sid, { client, createdAt: Date.now(), guestId: client.guestId });
       log(`登录成功 user=${user.name} sid=${sid.slice(0, 8)}…`);
       return sendJson(res, 200, { session: sid, user: { id: user.id, name: user.name, relations: user.relations } });
+    } catch (e) {
+      return sendJson(res, 401, { error: String(e.message || e) });
+    }
+  }
+
+  // 省级 SSO 登录入口：返回平台 SSO 起始地址（由 App 内 WebView 打开）
+  if (p === "/auth/sso/url" && req.method === "GET") {
+    return sendJson(res, 200, { url: `${PLATFORM_BASE}/edu-sso/ava/login` });
+  }
+
+  // SSO 回调完成后，App 把拿到的平台 token 交给 BFF 建会话
+  if (p === "/auth/sso/session" && req.method === "POST") {
+    if (!loginRateLimit(req)) {
+      return sendJson(res, 429, { error: "登录尝试过于频繁，请稍后再试" });
+    }
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    const token = String(body.token || "");
+    if (!token || token.split(".").length !== 3) {
+      return sendJson(res, 400, { error: "缺少有效的平台 token" });
+    }
+    const client = new PlatformClient({
+      baseUrl: PLATFORM_BASE,
+      guestId: body.guestId || crypto.randomUUID().replace(/-/g, ""),
+    });
+    try {
+      const user = await client.adoptToken(token);
+      const sid = crypto.randomBytes(24).toString("hex");
+      sessions.set(sid, { client, createdAt: Date.now(), guestId: client.guestId });
+      log(`SSO 登录成功 user=${user.name} sid=${sid.slice(0, 8)}…`);
+      return sendJson(res, 200, { session: sid, user });
     } catch (e) {
       return sendJson(res, 401, { error: String(e.message || e) });
     }
@@ -657,6 +687,36 @@ async function handle(req, res) {
   }
 
   // 登出：丢弃会话
+  // 省级 SSO 登录入口：返回平台 SSO 起始地址（由 App 内 WebView 打开）
+  if (p === "/auth/sso/url" && req.method === "GET") {
+    return sendJson(res, 200, { url: `${PLATFORM_BASE}/edu-sso/ava/login` });
+  }
+
+  // SSO 回调完成后，App 把拿到的平台 token 交给 BFF 建会话
+  if (p === "/auth/sso/session" && req.method === "POST") {
+    if (!loginRateLimit(req)) {
+      return sendJson(res, 429, { error: "登录尝试过于频繁，请稍后再试" });
+    }
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    const token = String(body.token || "");
+    if (!token || token.split(".").length !== 3) {
+      return sendJson(res, 400, { error: "缺少有效的平台 token" });
+    }
+    const client = new PlatformClient({
+      baseUrl: PLATFORM_BASE,
+      guestId: body.guestId || crypto.randomUUID().replace(/-/g, ""),
+    });
+    try {
+      const user = await client.adoptToken(token);
+      const sid = crypto.randomBytes(24).toString("hex");
+      sessions.set(sid, { client, createdAt: Date.now(), guestId: client.guestId });
+      log(`SSO 登录成功 user=${user.name} sid=${sid.slice(0, 8)}…`);
+      return sendJson(res, 200, { session: sid, user });
+    } catch (e) {
+      return sendJson(res, 401, { error: String(e.message || e) });
+    }
+  }
+
   if (p === "/auth/logout" && req.method === "POST") {
     const sid = sidFrom(req);
     if (sid) sessions.delete(sid);
