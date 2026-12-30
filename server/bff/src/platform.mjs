@@ -72,7 +72,7 @@ export class PlatformClient {
    * 实测：同一个 captchaKey 可重复使用，验证码输错可原地重试，不必刷新图片。
    */
   /**
-   * 接管外部登录（省级 SSO）拿到的 token。
+   * 接管外部登录（州教育云 SSO）拿到的 token。
    * SSO 登录不走账号密码，token 由平台 SSO 回调下发，这里只需解析有效期与 refreshToken。
    */
   async adoptToken(token) {
