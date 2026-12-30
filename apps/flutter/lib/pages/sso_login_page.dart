@@ -1,9 +1,6 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
-import '../api_client.dart';
 import '../app_state.dart';
 import 'home_page.dart';
 
@@ -22,11 +19,10 @@ class SsoLoginPage extends StatefulWidget {
 }
 
 class _SsoLoginPageState extends State<SsoLoginPage> {
-  InAppWebViewController? _web;
+  WebViewController? _web;
   String? _ssoUrl;
   String? _error;
   bool _exchanging = false;
-  String _status = '正在打开登录页…';
 
   @override
   void initState() {
@@ -35,63 +31,62 @@ class _SsoLoginPageState extends State<SsoLoginPage> {
   }
 
   Future<void> _init() async {
+    setState(() {
+      _error = null;
+      _ssoUrl = null;
+    });
     try {
       final url = await api.ssoUrl();
       if (!mounted) return;
-      setState(() => _ssoUrl = url);
+      final c = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setNavigationDelegate(
+          NavigationDelegate(
+            onPageFinished: (_) => _tryExtract(),
+          ),
+        )
+        ..loadRequest(Uri.parse(url));
+      setState(() {
+        _ssoUrl = url;
+        _web = c;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = '$e');
     }
   }
 
-  /// 从 Cookie 里找平台 token（三段的 JWT）
+  /// 从 document.cookie / localStorage 里找平台 token（三段 JWT）
   Future<void> _tryExtract() async {
-    if (_exchanging) return;
-    final url = _ssoUrl;
-    if (url == null) return;
+    if (_exchanging || _web == null) return;
     try {
-      final origin = Uri.parse(url);
-      final cookies = await CookieManager.instance().getCookies(
-        url: WebUri('${origin.scheme}://${origin.host}:${origin.port}'),
-      );
+      final js = await _web!.runJavaScriptReturningResult('''
+        (function () {
+          try {
+            var out = [document.cookie || ''];
+            try {
+              for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (/token/i.test(k)) out.push(localStorage.getItem(k) || '');
+              }
+            } catch (e) {}
+            return out.join(';');
+          } catch (e) { return ''; }
+        })()
+      ''');
+      final text = js.toString();
       String? jwt;
-      for (final c in cookies) {
-        final v = c.value;
-        if (v != null && v.split('.').length == 3 && v.startsWith('eyJ')) {
-          jwt = v;
+      for (final part in text.split(RegExp(r'[=;\s"]+'))) {
+        final p = part.replaceAll("'", "").replaceAll(r'\\"', '');
+        if (p.startsWith('eyJ') && p.split('.').length == 3) {
+          jwt = p;
           break;
         }
-      }
-      // 兜底：有些环境下 token 写在 localStorage 或可读 cookie 里
-      if (jwt == null) {
-        try {
-          final js = await _web?.evaluateJavascript(source: """
-            (function(){
-              try {
-                const out = [];
-                out.push(document.cookie || '');
-                for (let i=0;i<localStorage.length;i++){
-                  const k = localStorage.key(i);
-                  if (/token/i.test(k)) out.push(localStorage.getItem(k)||'');
-                }
-                return out.join(';');
-              } catch(e) { return ''; }
-            })()
-          """);
-          final text = js?.toString() ?? '';
-          for (final part in text.split(RegExp(r'[=;\s"]+'))) {
-            if (part.startsWith('eyJ') && part.split('.').length == 3) {
-              jwt = part;
-              break;
-            }
-          }
-        } catch (_) {}
       }
       if (jwt == null) return;
 
       _exchanging = true;
-      if (mounted) setState(() => _status = '正在建立会话…');
+      if (mounted) setState(() {});
       final res = await api.ssoSession(jwt);
       final user = (res['user'] as Map).cast<String, dynamic>();
       if (!mounted) return;
@@ -102,7 +97,7 @@ class _SsoLoginPageState extends State<SsoLoginPage> {
     } catch (e) {
       if (!mounted) return;
       _exchanging = false;
-      setState(() => _error = '$e');
+      setState(() {});
     }
   }
 
@@ -128,47 +123,20 @@ class _SsoLoginPageState extends State<SsoLoginPage> {
                   children: [
                     Text(_error!, textAlign: TextAlign.center),
                     const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () {
-                        setState(() => _error = null);
-                        _init();
-                      },
-                      child: const Text('重试'),
-                    ),
+                    FilledButton(onPressed: _init, child: const Text('重试')),
                   ],
                 ),
               ),
             )
-          : _ssoUrl == null
+          : _web == null
               ? const Center(child: CircularProgressIndicator())
               : Stack(
                   children: [
-                    InAppWebView(
-                      initialUrlRequest: URLRequest(url: WebUri(_ssoUrl!)),
-                      initialSettings: InAppWebViewSettings(
-                        javaScriptEnabled: true,
-                        sharedCookiesEnabled: true,
-                        thirdPartyCookiesEnabled: true,
-                        supportZoom: false,
-                      ),
-                      onWebViewCreated: (c) => _web = c,
-                      onLoadStop: (_, __) => _tryExtract(),
-                      onUpdateVisitedHistory: (_, __, ___) => _tryExtract(),
-                    ),
+                    WebViewWidget(controller: _web!),
                     if (_exchanging)
-                      ColoredBox(
+                      const ColoredBox(
                         color: Colors.black54,
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const CircularProgressIndicator(),
-                              const SizedBox(height: 10),
-                              Text(_status,
-                                  style: const TextStyle(color: Colors.white)),
-                            ],
-                          ),
-                        ),
+                        child: Center(child: CircularProgressIndicator()),
                       ),
                   ],
                 ),
