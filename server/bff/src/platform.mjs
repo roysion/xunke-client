@@ -15,6 +15,8 @@ export class PlatformClient {
     this.refreshToken = null;
     this.user = null;
     this.expiresAt = 0;
+    // 令牌已无法续期（refresh 失败）→ 会话作废，让客户端重新登录
+    this.tokenInvalid = false;
   }
 
   // ---------- 低层请求 ----------
@@ -38,14 +40,39 @@ export class PlatformClient {
     }
   }
 
+  /**
+   * JSON 请求：**必须自带续期**。
+   * 之前这里直接调 raw，绕过了 withAuth，令牌 30 分钟一过期就全军覆没
+   * （表现为所有教室"推流正常"变 0）。
+   */
   async json(path, opts = {}) {
-    const res = await this.raw(path, opts);
-    const text = await res.text();
+    if (this.token && this.isExpiring(180_000)) {
+      try {
+        await this.refresh();
+      } catch {
+        this.tokenInvalid = true;
+      }
+    }
+    let res = await this.raw(path, opts);
+    let text = await res.text();
+    let body;
     try {
-      return JSON.parse(text);
+      body = JSON.parse(text);
     } catch {
       throw new Error(`平台返回非 JSON（${res.status}）：${text.slice(0, 120)}`);
     }
+    if (body && (body.code === "-10000" || res.status === 401)) {
+      try {
+        await this.refresh();
+      } catch (e) {
+        this.tokenInvalid = true;
+        throw e;
+      }
+      res = await this.raw(path, opts);
+      text = await res.text();
+      body = JSON.parse(text);
+    }
+    return body;
   }
 
   // ---------- 登录链路 ----------
@@ -78,6 +105,9 @@ export class PlatformClient {
   async adoptToken(token) {
     this.token = token;
     this.expiresAt = this._jwtExp(token) ?? Date.now() + 25 * 60_000;
+    console.log(
+      `[sso] 接管令牌 exp=${new Date(this.expiresAt).toISOString()} hasRefresh=${!!this.refreshToken}`,
+    );
 
     const userRes = await this.json("edu-user/my/user/item");
     // 令牌无效时平台会返回 success=false，必须拒绝，否则会建出一个"空用户"会话
@@ -199,7 +229,8 @@ export class PlatformClient {
       try {
         await this.refresh();
       } catch {
-        // 续期失败就走原逻辑，让上层抛 401
+        // 续期失败：标记会话失效，由上层返回 401 让客户端回登录页
+        this.tokenInvalid = true;
       }
     }
     let res = await this.raw(path, opts);
@@ -221,7 +252,12 @@ export class PlatformClient {
   }
 
   async _retryAfterRefresh(path, opts) {
-    await this.refresh();
+    try {
+      await this.refresh();
+    } catch (e) {
+      this.tokenInvalid = true;
+      throw e;
+    }
     return this.raw(path, opts);
   }
 
