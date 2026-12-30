@@ -245,13 +245,13 @@ class _LoginPageState extends State<LoginPage> {
                         } else {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text('省平台登录需要在手机端完成；桌面端可先用账号密码登录'),
+                              content: Text('州教育云登录需要在手机端完成；桌面端可先用账号密码登录'),
                             ),
                           );
                         }
                       },
                       icon: const Icon(Icons.verified_user_outlined, size: 18),
-                      label: const Text('省教育云登录（手机号验证码）'),
+                      label: const Text('州教育云登录（手机号验证码）'),
                     ),
                   ),
                   const SizedBox(height: 16),
