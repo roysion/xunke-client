@@ -32,6 +32,7 @@ import { readXlsx, rubricFromRows } from "./xlsx.mjs";
 import { schoolRoomHealth, clearHealthCache } from "./health.mjs";
 import { schoolOverview, schoolsStats } from "./overview.mjs";
 import { probeRoom } from "./probe.mjs";
+import { ssoStart, ssoSendSms, ssoSmsLogin } from "./sso.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONF = path.join(HERE, "..", "conf");
@@ -45,8 +46,9 @@ const MAX_BODY = 64 * 1024 * 1024;
 const ACCESS_TOKEN = process.env.BFF_ACCESS_TOKEN || "";
 
 const sessions = new Map(); // sid -> { client, createdAt }
+const smsCooldown = new Map(); // mobile -> 最近发送时间
 const SESSION_MAX_AGE_MS = Number(process.env.BFF_SESSION_HOURS || 8) * 3600_000;
-const SERVER_VERSION = "0.66.0";
+const SERVER_VERSION = "0.67.0";
 const recentErrors = []; // 最近错误（状态页用）
 process.on("unhandledRejection", (e) => noteError(`unhandledRejection: ${e}`));
 process.on("uncaughtException", (e) => noteError(`uncaught: ${e?.message || e}`));
@@ -226,6 +228,51 @@ async function handle(req, res) {
   // 州教育云 SSO 登录入口：返回平台 SSO 起始地址（由 App 内 WebView 打开）
   if (p === "/auth/sso/url" && req.method === "GET") {
     return sendJson(res, 200, { url: `${PLATFORM_BASE}/edu-sso/ava/login` });
+  }
+
+  // ---- 州教育云：App 原生短信登录（不再用 WebView，州平台页面会白屏）----
+
+  // 获取短信验证码
+  if (p === "/auth/sso/sms/send" && req.method === "POST") {
+    if (!loginRateLimit(req)) {
+      return sendJson(res, 429, { error: "操作过于频繁，请稍后再试" });
+    }
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    const mobile = String(body.mobile || "").trim();
+    try {
+      if (smsCooldown.has(mobile) && Date.now() - smsCooldown.get(mobile) < 60_000) {
+        return sendJson(res, 429, { error: "验证码已发送，请 60 秒后再试" });
+      }
+      await ssoSendSms(mobile);
+      smsCooldown.set(mobile, Date.now());
+      return sendJson(res, 200, { ok: true });
+    } catch (e) {
+      return sendJson(res, 400, { error: String(e.message || e) });
+    }
+  }
+
+  // 手机号 + 验证码登录（州教育云 → 平台 SSO → BFF 会话）
+  if (p === "/auth/sso/sms/login" && req.method === "POST") {
+    if (!loginRateLimit(req)) {
+      return sendJson(res, 429, { error: "登录尝试过于频繁，请稍后再试" });
+    }
+    const body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    const mobile = String(body.mobile || "").trim();
+    const code = String(body.code || "").trim();
+    try {
+      const { jwt } = await ssoSmsLogin({ platformBase: PLATFORM_BASE, mobile, code });
+      const client = new PlatformClient({
+        baseUrl: PLATFORM_BASE,
+        guestId: crypto.randomUUID().replace(/-/g, ""),
+      });
+      const user = await client.adoptToken(jwt);
+      const sid = crypto.randomBytes(24).toString("hex");
+      sessions.set(sid, { client, createdAt: Date.now(), guestId: client.guestId });
+      log(`州教育云短信登录成功 user=${user.name} sid=${sid.slice(0, 8)}…`);
+      return sendJson(res, 200, { session: sid, user });
+    } catch (e) {
+      return sendJson(res, 401, { error: String(e.message || e) });
+    }
   }
 
   // SSO 回调完成后，App 把拿到的平台 token 交给 BFF 建会话
