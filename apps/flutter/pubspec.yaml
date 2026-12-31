@@ -46,7 +46,6 @@ dependencies:
   file_picker: ^13.6.1
   gal: ^3.0.1
   share_plus: ^13.3.1
-  webview_flutter: ^4.14.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
